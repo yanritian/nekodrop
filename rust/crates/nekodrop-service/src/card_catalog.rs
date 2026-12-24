@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Complete 40-profile PCIe/USB Wi-Fi hardware catalog matching `app/service/CardCatalog.cs`
+//! Complete 45-profile PCIe/USB Wi-Fi hardware catalog matching `app/service/CardCatalog.cs`
 //! (v2.9.8), plus strict PnP hardware/instance ID parsing, subsystem classification,
 //! manual model overrides, vendor driver matching, and dynamic NPP-Radio v1 plugin profiles.
 
@@ -54,6 +54,8 @@ pub enum ChipKind {
     Iwx,
     /// Intel 9000-series (Wireless-AC 9560, 8086:A370): nekodrop-radio-iwm.exe (iwmradio/). On-demand only.
     Iwm,
+    /// Intel 7000-series (Wireless-AC 3168, 8086:24FB): nekodrop-radio-iwm7000.exe (iwm7000radio/). On-demand only.
+    Iwm7000,
     Rtl8852,
     /// RTL8821CE (10EC:C821, Jaguar2 C8821C, 1T1R) on the devourer 88xx PCIe plane.
     Rtl8821,
@@ -69,10 +71,11 @@ pub enum ChipKind {
 }
 
 impl ChipKind {
-    /// All 11 built-in chip kinds (excluding external `Plugin`).
+    /// All 13 built-in chip kinds (excluding external `Plugin`).
     pub const BUILTINS: &'static [ChipKind] = &[
         ChipKind::Iwx,
         ChipKind::Iwm,
+        ChipKind::Iwm7000,
         ChipKind::Rtl8852,
         ChipKind::Rtl8821,
         ChipKind::Rtl8852Usb,
@@ -138,6 +141,15 @@ impl AdapterCapabilities {
     /// Intel 9000-series (Wireless-AC 9560, 8086:A370): monitor and inject only (on-demand),
     /// 8 KiB BAR0, no Wi-Fi 6 / HE80.
     pub const IWM: Self = Self {
+        supports_concurrent_wifi: false,
+        supports_fast_send: false,
+        supports_aggregate: false,
+        min_bar_bytes: 0x2000,
+        station_on_24ghz: true,
+    };
+    /// Intel 7000-series (Wireless-AC 3168, 8086:24FB): monitor and inject only (on-demand),
+    /// 8 KiB BAR0, 802.11ac (no HE80).
+    pub const IWM7000: Self = Self {
         supports_concurrent_wifi: false,
         supports_fast_send: false,
         supports_aggregate: false,
@@ -581,6 +593,18 @@ pub fn builtin_profiles() -> Vec<AdapterProfile> {
             "Wireless-AC 9560 (9000, experimental)",
             ChipKind::Iwm,
             AdapterCapabilities::IWM,
+            INTEL_PROVIDERS,
+            None,
+        ),
+        // Intel 7000-series (Wireless-AC 3168, 8086:24FB, iwm7000radio/):
+        // experimental, AWDL monitor and inject only (on-demand), 8 KiB BAR0.
+        pcie(
+            "8086",
+            "24FB",
+            "Intel",
+            "Wireless-AC 3168 (7000, experimental)",
+            ChipKind::Iwm7000,
+            AdapterCapabilities::IWM7000,
             INTEL_PROVIDERS,
             None,
         ),
@@ -1310,9 +1334,31 @@ mod tests {
     }
 
     #[test]
-    fn catalog_has_44_active_unique_valid_profiles() {
+    fn iwm7000_3168_is_an_active_on_demand_profile() {
+        let id = r"PCI\VEN_8086&DEV_24FB&SUBSYS_21108086&REV_10\3&11583659&0&A3";
+        let p = match_active(id).expect("8086:24FB must be active");
+        assert_eq!(p.hardware_id(), r"PCI\VEN_8086&DEV_24FB");
+        assert_eq!(p.vendor_name, "Intel");
+        assert_eq!(p.family_name, "Wireless-AC 3168 (7000, experimental)");
+        assert_eq!(p.bus, RadioBus::Pci);
+        assert_eq!(p.chip, ChipKind::Iwm7000);
+        assert_eq!(p.capabilities, AdapterCapabilities::IWM7000);
+        assert!(!p.capabilities.supports_concurrent_wifi);
+        assert_eq!(p.capabilities.min_bar_bytes, 0x2000);
+        assert_eq!(effective_mode(NetMode::Concurrent, &p.capabilities), NetMode::OnDemand);
+        assert!(is_vendor_provider_match(&p, "Intel"));
+        assert!(!is_vendor_provider_match(&p, "winairdrop project"));
+        assert!(match_active(r"pci\ven_8086&dev_24fb").is_some());
+        assert!(match_active(r"PCI\VEN_8086&DEV_24FB\4&1").is_some());
+        // 4-hex boundary: a 5-digit device ID must never match, and 24F is the older 8260.
+        assert!(match_active(r"PCI\VEN_8086&DEV_24FB0").is_none());
+        assert!(match_active(r"PCI\VEN_8086&DEV_24F").is_none());
+    }
+
+    #[test]
+    fn catalog_has_45_active_unique_valid_profiles() {
         let profiles = builtin_profiles();
-        assert_eq!(profiles.len(), 44);
+        assert_eq!(profiles.len(), 45);
         assert!(profiles.iter().all(|p| p.active));
 
         let mut seen = HashSet::new();

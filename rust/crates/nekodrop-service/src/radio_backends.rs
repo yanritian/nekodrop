@@ -49,7 +49,7 @@ impl RadioVendor {
 /// Maps a built-in `ChipKind` to its `RadioVendor`, or `None` for external plugins.
 pub const fn vendor_of(chip: ChipKind) -> Option<RadioVendor> {
     match chip {
-        ChipKind::Iwx | ChipKind::Iwm => Some(RadioVendor::Intel),
+        ChipKind::Iwx | ChipKind::Iwm | ChipKind::Iwm7000 => Some(RadioVendor::Intel),
         ChipKind::Rtl8852 | ChipKind::Rtl8821 | ChipKind::Rtl8852Usb | ChipKind::Rtl8821Usb
         | ChipKind::Rtw89 => {
             Some(RadioVendor::Realtek)
@@ -296,7 +296,7 @@ pub fn chip_traits(chip: ChipKind) -> ChipTraits {
             early_firmware_fault: true,
             ..Default::default()
         },
-        ChipKind::Iwm => ChipTraits {
+        ChipKind::Iwm | ChipKind::Iwm7000 => ChipTraits {
             stop: RadioStop::QuitCheckExit,
             ..Default::default()
         },
@@ -359,6 +359,7 @@ pub const fn chip_exe_name(chip: ChipKind) -> &'static str {
     match chip {
         ChipKind::Iwx => "nekodrop-radio.exe",
         ChipKind::Iwm => "nekodrop-radio-iwm.exe",
+        ChipKind::Iwm7000 => "nekodrop-radio-iwm7000.exe",
         ChipKind::Rtl8852 | ChipKind::Rtl8821 | ChipKind::Rtl8852Usb | ChipKind::Rtl8821Usb => {
             "nekodrop-radio-rtl.exe"
         }
@@ -459,7 +460,7 @@ pub fn supported_options(profile: &AdapterProfile) -> RadioOptions {
         ChipKind::Rtl8852 | ChipKind::Rtl8852Usb | ChipKind::Rtw89 => {
             RadioOptions::HIGH_THROUGHPUT
         }
-        ChipKind::Rtl8821 | ChipKind::Iwm => RadioOptions::NONE,
+        ChipKind::Rtl8821 | ChipKind::Iwm | ChipKind::Iwm7000 => RadioOptions::NONE,
         ChipKind::Rtl8821Usb => RadioOptions::HIGH_THROUGHPUT,
         // WCN7850 runs 2SS VHT80 A-MPDU natively without AWDL HE80 (-H).
         ChipKind::QcaWcn7850 => RadioOptions::NONE,
@@ -510,7 +511,7 @@ pub fn channel_widths(profile: &AdapterProfile, narrow_sof: bool) -> &'static [i
         ChipKind::Iwx if narrow_sof && is_ax201_sof_hr(profile) => &[],
         ChipKind::Rtl8821 | ChipKind::Rtl8821Usb => &[20, 40],
         ChipKind::QcaWcn7850 => &[20, 80],
-        ChipKind::Iwx | ChipKind::Iwm | ChipKind::Mt7902 | ChipKind::Mt792x | ChipKind::Mt7925
+        ChipKind::Iwx | ChipKind::Iwm | ChipKind::Iwm7000 | ChipKind::Mt7902 | ChipKind::Mt792x | ChipKind::Mt7925
         | ChipKind::Mt7927 | ChipKind::Rtl8852 | ChipKind::Rtl8852Usb | ChipKind::Rtw89 => &[20, 40, 80],
     }
 }
@@ -595,7 +596,7 @@ pub fn build_radio_launch_with_width(start: &RadioStart, width: i32) -> RadioLau
                 args.push(family.to_string());
             }
         }
-        ChipKind::Iwm => {
+        ChipKind::Iwm | ChipKind::Iwm7000 => {
             if let Some(c) = adapted.firmware_country() {
                 args.push("--country".to_string());
                 args.push(c.to_string());
@@ -803,6 +804,13 @@ mod tests {
             ),
             (
                 ChipKind::Iwm,
+                ChipTraits {
+                    stop: RadioStop::QuitCheckExit,
+                    ..Default::default()
+                },
+            ),
+            (
+                ChipKind::Iwm7000,
                 ChipTraits {
                     stop: RadioStop::QuitCheckExit,
                     ..Default::default()
@@ -1319,6 +1327,78 @@ mod tests {
             "nekodrop-radio.exe",
             &["6", "--width", "20", "--tx-window", "64", "--family", "qu"],
         );
+    }
+
+    #[test]
+    fn iwm7000_3168_launch_plans_and_iwm_launch_unchanged() {
+        let iwm7000 = match_active(r"PCI\VEN_8086&DEV_24FB&SUBSYS_21108086&REV_10\3&11583659&0&A3").unwrap();
+        assert_eq!(supported_options(&iwm7000), RadioOptions::NONE);
+        assert_eq!(chip_exe_name(ChipKind::Iwm7000), "nekodrop-radio-iwm7000.exe");
+        assert_eq!(chip_traits(ChipKind::Iwm7000), ChipTraits {
+            stop: RadioStop::QuitCheckExit,
+            ..Default::default()
+        });
+        let ch44 = plan(
+            iwm7000.clone(),
+            44,
+            "US",
+            Some(r"C:\run\sta.conf"),
+            true,
+            true,
+            true,
+            true,
+            true,
+            false,
+        );
+        assert_eq!(ch44.awdl_he80_override, Some(false));
+        assert_launch(
+            &ch44,
+            "nekodrop-radio-iwm7000.exe",
+            &["44", "--width", "80", "--country", "US"],
+        );
+        assert_launch(
+            &plan(iwm7000.clone(), 6, "ZZ", None, false, false, false, false, false, false),
+            "nekodrop-radio-iwm7000.exe",
+            &["6", "--width", "20"],
+        );
+        assert_launch(
+            &plan(iwm7000, 149, "00", None, true, false, false, false, true, true),
+            "nekodrop-radio-iwm7000.exe",
+            &["149", "--width", "80"],
+        );
+
+        // Existing 8086:A370 (iwmradio) launch stays byte-for-byte the same.
+        let iwm = match_active(r"PCI\VEN_8086&DEV_A370&SUBSYS_00348086&REV_10\3&11583659&0&A3").unwrap();
+        assert_launch(
+            &plan(iwm.clone(), 44, "US", Some(r"C:\run\sta.conf"), true, true, true, true, true, false),
+            "nekodrop-radio-iwm.exe",
+            &["44", "--width", "80", "--country", "US"],
+        );
+        assert_launch(
+            &plan(iwm, 6, "ZZ", None, false, false, false, false, false, false),
+            "nekodrop-radio-iwm.exe",
+            &["6", "--width", "20"],
+        );
+
+        // The launch dump adds exactly the 769 new 24FB lines and no others; the
+        // A370 block is unchanged except for the new card's own block beside it.
+        let dump = crate::radio_launch_dump::lines();
+        let a370_header = "8086:A370 Wireless-AC 9560 (9000, experimental) supported=None";
+        let iwm7000_header = "8086:24FB Wireless-AC 3168 (7000, experimental) supported=None";
+        let a370_at = dump.iter().position(|l| l == a370_header).unwrap();
+        let iwm7000_at = dump.iter().position(|l| l == iwm7000_header).unwrap();
+        assert_eq!(iwm7000_at, a370_at + 1 + 4 * 3 * 2 * 16 * 2);
+        let a370_block = &dump[a370_at..iwm7000_at];
+        let iwm7000_block = &dump[iwm7000_at..iwm7000_at + a370_block.len()];
+        assert_eq!(a370_block.len(), 1 + 4 * 3 * 2 * 16 * 2);
+        for (old, new) in a370_block.iter().zip(iwm7000_block) {
+            assert_eq!(
+                new,
+                &old.replace("8086:A370", "8086:24FB")
+                    .replace("Wireless-AC 9560 (9000, experimental)", "Wireless-AC 3168 (7000, experimental)")
+                    .replace("nekodrop-radio-iwm.exe", "nekodrop-radio-iwm7000.exe")
+            );
+        }
     }
 
     #[test]

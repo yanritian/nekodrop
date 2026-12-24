@@ -9,12 +9,12 @@ public sealed class IntelBackend : IVendorBackend
 {
     public RadioVendor Vendor => RadioVendor.Intel;
     public string VendorId => "8086";
-    public IReadOnlyList<IChipModule> Chips { get; } = [new IwxChip(), new IwmChip()];
+    public IReadOnlyList<IChipModule> Chips { get; } = [new IwxChip(), new IwmChip(), new Iwm7000Chip()];
 
     public IReadOnlyList<string> BuildArgs(IChipModule chip, RadioStart s)
     {
         var args = new List<string> { s.Channel.ToString(), "--width", s.Width.ToString() };
-        if (chip.Kind == ChipKind.Iwm)
+        if (chip.Kind is ChipKind.Iwm or ChipKind.Iwm7000)
         {
             args.AddRange(chip.ChipArgs(s));
             return args;
@@ -74,6 +74,17 @@ public sealed class IwmChip : IChipModule
     public ChipKind Kind => ChipKind.Iwm;
     public RadioVendor Vendor => RadioVendor.Intel;
     public string ExeName => "nekodrop-radio-iwm.exe";
+    public ChipTraits Traits { get; } = new() { Stop = RadioStop.QuitCheckExit };
+    public RadioOptions Supported(AdapterProfile profile) => RadioOptions.None;
+    public IEnumerable<string> ChipArgs(RadioStart s) => s.FirmwareCountry is { } c ? ["--country", c] : [];
+}
+
+/// <summary>Intel 7000-series (Wireless-AC 3168, 8086:24FB, iwm7000radio/): on-demand monitor/inject, takes --country when known.</summary>
+public sealed class Iwm7000Chip : IChipModule
+{
+    public ChipKind Kind => ChipKind.Iwm7000;
+    public RadioVendor Vendor => RadioVendor.Intel;
+    public string ExeName => "nekodrop-radio-iwm7000.exe";
     public ChipTraits Traits { get; } = new() { Stop = RadioStop.QuitCheckExit };
     public RadioOptions Supported(AdapterProfile profile) => RadioOptions.None;
     public IEnumerable<string> ChipArgs(RadioStart s) => s.FirmwareCountry is { } c ? ["--country", c] : [];

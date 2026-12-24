@@ -720,6 +720,7 @@ mod tests {
         let cases = [
             ("iwxradio", "nekodrop-iwxradio", "nekodrop-radio.exe"),
             ("iwmradio", "nekodrop-iwmradio", "nekodrop-radio-iwm.exe"),
+            ("iwm7000radio", "nekodrop-iwm7000radio", "nekodrop-radio-iwm7000.exe"),
             ("mtradio", "nekodrop-mtradio", "nekodrop-radio-mt.exe"),
             ("mtkradio", "nekodrop-mtkradio", "nekodrop-radio-mtk.exe"),
             ("rtw89radio", "nekodrop-rtw89radio", "nekodrop-radio-rtw89.exe"),

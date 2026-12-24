@@ -105,6 +105,9 @@ public static class CardCatalog
     /* Intel 9000-series (Wireless-AC 9560, 8086:A370): monitor and inject only (on-demand),
      * 8 KiB BAR0, 802.11ac (no HE80). */
     static readonly AdapterCapabilities IwmCaps = new(false, false, false, 0x2000, SupportsHotMacRotation: false);
+    /* Intel 7000-series (Wireless-AC 3168, 8086:24FB): monitor and inject only (on-demand),
+     * 8 KiB BAR0, 802.11ac (no HE80). */
+    static readonly AdapterCapabilities Iwm7000Caps = new(false, false, false, 0x2000, SupportsHotMacRotation: false);
 
     /* The card completes no frame that waits for an acknowledgement on 2.4 GHz
      * (mtradio's --test-kinds), and a station's every frame does: 5 GHz only.
@@ -176,6 +179,10 @@ public static class CardCatalog
         // Built-in Intel 9000-series Wireless-AC 9560 (iwmradio/, nekodrop-radio-iwm.exe):
         // experimental, AWDL monitor and inject only (on-demand), 8 KiB BAR0.
         new AdapterProfile("8086", "A370", "Intel", "Wireless-AC 9560 (9000, experimental)", ChipKind.Iwm, IwmCaps,
+            ProxyInf, ProxyService, ProxyProvider, IntelProviders, Active: true),
+        // Built-in Intel 7000-series Wireless-AC 3168 (iwm7000radio/, nekodrop-radio-iwm7000.exe):
+        // experimental, AWDL monitor and inject only (on-demand), 8 KiB BAR0.
+        new AdapterProfile("8086", "24FB", "Intel", "Wireless-AC 3168 (7000, experimental)", ChipKind.Iwm7000, Iwm7000Caps,
             ProxyInf, ProxyService, ProxyProvider, IntelProviders, Active: true),
         // Built-in on-demand backend (winawdl's devourer, nekodrop-radio-rtl.exe):
         // monitor and inject only (no station, so Concurrent runs OnDemand), and
@@ -544,6 +551,7 @@ public static class CardCatalog
         {
             (ChipKind.Iwx, new() { Stop = RadioStop.QuitCheckExit, EarlyFirmwareFault = true }),
             (ChipKind.Iwm, new() { Stop = RadioStop.QuitCheckExit }),
+            (ChipKind.Iwm7000, new() { Stop = RadioStop.QuitCheckExit }),
             (ChipKind.Rtl8852, new() { Stop = RadioStop.ExitsOnPipeClose }),
             (ChipKind.Rtl8821, new() { Stop = RadioStop.ExitsOnPipeClose, SingleStream = true }),
             (ChipKind.Rtl8852Usb, new() { Stop = RadioStop.ExitsOnPipeClose }),
@@ -568,13 +576,13 @@ public static class CardCatalog
               "chip start channels");
 
         // The Intel IDs checked below, plus the Ma AX211 (7E40), BE200, AC 9560 (A370),
-        // RTL8852CE, RTL8852BE (B852/B85B), RTL8922AE (8922/892B), RTL8821CE (C821),
+        // AC 3168 (24FB), RTL8852CE, RTL8852BE (B852/B85B), RTL8922AE (8922/892B), RTL8821CE (C821),
         // MT7902, MT7925 and its RZ717 ID (#195), five MT7922/MT7921/MT7920 IDs,
         // three MT7927 IDs, Qualcomm WCN7850 (17CB:1107), the RTL8832CU USB adapter
-        // and the RTL8821CU and RTL8811CU USB adapters: 44 active profiles.
+        // and the RTL8821CU and RTL8811CU USB adapters: 45 active profiles.
         string[] intel = ["43F0", "A0F0", "02F0", "06F0", "34F0", "3DF0", "4DF0",
                           "2723", "2725", "7A70", "7AF0", "51F0", "51F1", "54F0", "7F70", "7740", "A840", "7E40", "E440"];
-        Check(ActiveProfiles.Count == intel.Length + 25, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 25}");
+        Check(ActiveProfiles.Count == intel.Length + 26, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 26}");
         Check(AllProfiles.Count == ActiveProfiles.Count, $"{AllProfiles.Count} total profiles, expected {ActiveProfiles.Count}");
         foreach (var dev in intel)
         {
@@ -1369,6 +1377,27 @@ public static class CardCatalog
             Check(SameLaunch(BuildRadioLaunch(iwm, 6, "ZZ", null, true, false),
                              "nekodrop-radio-iwm.exe", "6", "--width", "20"),
                   "8086:A370 ch 6 ZZ launch args (ZZ omitted)");
+        }
+
+        // Built-in Intel 3168 (8086:24FB, 7000-series): experimental, on-demand only.
+        const string iwm7000Id = @"PCI\VEN_8086&DEV_24FB&SUBSYS_21108086&REV_10\3&11583659&0&A3";
+        var iwm7000 = MatchActive(iwm7000Id);
+        Check(iwm7000 is { Active: true, Chip: ChipKind.Iwm7000, VendorName: "Intel", FamilyName: "Wireless-AC 3168 (7000, experimental)" },
+              "8086:24FB active profile");
+        Check(MatchActive(@"PCI\VEN_8086&DEV_24FB0&SUBSYS_21108086") is null, "5-digit DEV_24FB0 matched as Intel 3168");
+        Check(MatchActive(@"PCI\VEN_8086&DEV_24F") is null, "3-digit DEV_24F matched as Intel 3168");
+        if (iwm7000 is not null)
+        {
+            Check(iwm7000.Capabilities == Iwm7000Caps && !iwm7000.Capabilities.SupportsConcurrentWifi && iwm7000.Capabilities.MinBarBytes == 0x2000,
+                  "8086:24FB capabilities");
+            Check(EffectiveMode(NetMode.Concurrent, iwm7000.Capabilities) == NetMode.OnDemand, "8086:24FB Concurrent not forced to OnDemand");
+            Check(SupportedOptions(iwm7000) == RadioOptions.None, "8086:24FB supported options");
+            Check(SameLaunch(BuildRadioLaunch(iwm7000, 44, "US", @"C:\run\sta.conf", true, true, true, true, true),
+                             "nekodrop-radio-iwm7000.exe", "44", "--width", "80", "--country", "US"),
+                  "8086:24FB ch 44 US launch args");
+            Check(SameLaunch(BuildRadioLaunch(iwm7000, 6, "ZZ", null, true, false),
+                             "nekodrop-radio-iwm7000.exe", "6", "--width", "20"),
+                  "8086:24FB ch 6 ZZ launch args (ZZ omitted)");
         }
 
         // Ethernet chips from the same vendors and Wi-Fi cards nekodrop does not know.

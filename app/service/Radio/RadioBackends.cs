@@ -27,6 +27,8 @@ public enum ChipKind
     Iwx,
     /// <summary>Intel 9000-series (Wireless-AC 9560, 8086:A370): nekodrop-radio-iwm.exe (iwmradio/). Monitor and inject only.</summary>
     Iwm,
+    /// <summary>Intel 7000-series (Wireless-AC 3168, 8086:24FB): nekodrop-radio-iwm7000.exe (iwm7000radio/). Monitor and inject only.</summary>
+    Iwm7000,
     /// <summary>Realtek RTL8852CE / RTL8822CE / RTL8852BE: winawdl's devourer radio, nekodrop-radio-rtl.exe. Monitor and inject only.</summary>
     Rtl8852,
     /// <summary>Realtek RTL8821CE (10EC:C821, Jaguar2 C8821C, 1T1R): the same devourer radio
@@ -191,7 +193,7 @@ public static class RadioBackends
 
     public static RadioVendor VendorOf(ChipKind chip) => chip switch
     {
-        ChipKind.Iwx or ChipKind.Iwm => RadioVendor.Intel,
+        ChipKind.Iwx or ChipKind.Iwm or ChipKind.Iwm7000 => RadioVendor.Intel,
         ChipKind.Rtl8852 or ChipKind.Rtl8821 or ChipKind.Rtl8852Usb or ChipKind.Rtl8821Usb or ChipKind.Rtw89 => RadioVendor.Realtek,
         ChipKind.Mt7902 or ChipKind.Mt7925 or ChipKind.Mt792x or ChipKind.Mt7927 => RadioVendor.MediaTek,
         ChipKind.QcaWcn7850 => RadioVendor.Qualcomm,
