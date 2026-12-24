@@ -227,7 +227,7 @@ const IWL_3168_29: FirmwareBlob = FirmwareBlob {
 };
 const IWL_7265D_29: FirmwareBlob = FirmwareBlob {
     name: "iwlwifi-7265D-29.ucode",
-    sha256: "C52BCAA0595F64D5FB32B7DB3DD4B832EA7BF78F1037BCACF19D9C0F5C5C617E",
+    sha256: "C52BCAA0595F64D5FB32B7DB3DD4B832EA7BF78F1037BCAFC19D9C0F5C5C617E",
     origin: FirmwareOrigin::LinuxFirmware("intel/iwlwifi/iwlwifi-7265D-29.ucode"),
 };
 
