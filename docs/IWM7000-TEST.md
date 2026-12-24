@@ -1,8 +1,8 @@
-# AC 3168 / iwm7000radio 真机验收与止损清单
+# AC 3168 / iwm7000 真机验收与止损清单
 
 - 目标卡：Intel Dual Band Wireless-AC 3168，`PCI\VEN_8086&DEV_24FB&SUBSYS_21108086&REV_10`
 - 测试机：HASEE P65xHP，Windows 10 家庭中文版 22H2（build 19045），Realtek 有线网卡可作回退
-- 共享契约：实验性 On-Demand 后端 `iwm7000radio/`，id `nekodrop-iwm7000radio`，exe `nekodrop-radio-iwm7000.exe`；事件沿用 `radiocommon/include/radio_link.h` 与 `radio: ` 文本契约（`ready on channel N, waiting for a client`、`bring-up failed: <why>`、`event: ...`、`rx: ...`）
+- 共享契约：实验性 On-Demand 后端 `iwm7000/`，id `nekodrop-iwm7000`，exe `nekodrop-radio-iwm7000.exe`；事件沿用 `radiocommon/include/radio_link.h` 与 `radio: ` 文本契约（`ready on channel N, waiting for a client`、`bring-up failed: <why>`、`event: ...`、`rx: ...`）
 - 配套脚本：`scripts/test-iwm7000.ps1`（只读/低风险验证与脱敏清单）
 - 依据：`.agents/skills/add-wifi-card/SKILL.md`（Stage 1–6）、`references/radio-bringup.md`、`references/field-testing.md`、`docs/SUPPORT.md`、`docs/TESTING.md`、`installer/report.ps1`、`installer/restore.ps1`
 
@@ -36,7 +36,7 @@
 目标：以证据证明 7000 系列与现有后端的关系，而不是凭「同厂商/同型号/同 DEV」推断固件兼容。
 
 - [ ] 对照 `iwxradio/src/cards.h`、上游 `iwlwifi` / OpenBSD `iwx` 的 7000 系列（3168 = 7265/7000 代）文档，记录总线与寄存器布局、固件 API/通知组、MAC/RF 与板卡 NVM/校准数据要求。
-- [ ] 记录最近后端与差异：为何 `iwxradio`（AX200/AX210 世代）不能直接加 ID 驱动 24FB；新建 `iwm7000radio/` 的边界、能力位（`kCapabilities`）与仅 On-Demand 的约束。
+- [ ] 记录最近后端与差异：为何 `iwxradio`（AX200/AX210 世代）不能直接加 ID 驱动 24FB；新建 `iwm7000/` 的边界、能力位（`kCapabilities`）与仅 On-Demand 的约束。
 - [ ] 固件与依赖固定到上游精确 commit + 每文件 SHA-256（`scripts/fetch-deps.ps1`），许可证与来源归属记录齐全；固件二进制不进 Git。
 - [ ] 离线检查通过：`.\dev.ps1 check`、`.\dev.ps1 test`、云端 `gh workflow run verify.yml --ref <branch>`；Rust/C# 启动计划 parity 无回归。
 

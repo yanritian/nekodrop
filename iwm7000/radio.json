@@ -1,10 +1,10 @@
 {
   "api": 1,
-  "id": "nekodrop-iwm7000radio",
-  "name": "Intel Wireless-AC 3168 (iwm7000radio)",
+  "id": "nekodrop-iwm7000",
+  "name": "Intel Wireless-AC 3168 (iwm7000)",
   "version": "0.1.0",
   "author": "NekoDrop",
-  "exe": "nekodrop-radio-iwm7000radio.exe",
+  "exe": "nekodrop-radio-iwm7000.exe",
   "stop": "quit-check-exit",
   "grammar": "npp-v1",
   "capabilities": {

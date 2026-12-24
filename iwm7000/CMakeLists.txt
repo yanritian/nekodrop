@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Intel 7000-series (Wireless-AC 3168, 8086:24FB) experimental On-Demand radio.
 cmake_minimum_required(VERSION 3.20)
-project(iwm7000radio CXX)
+project(iwm7000 CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,14 +26,14 @@ target_compile_definitions(iwm7000_probe PRIVATE ${IWM7000_DEFS})
 target_compile_options(iwm7000_probe PRIVATE ${IWM7000_OPTS})
 target_link_libraries(iwm7000_probe PRIVATE radiocommon winmm advapi32 bcrypt)
 
-add_executable(nekodrop-radio-iwm7000radio
+add_executable(nekodrop-radio-iwm7000
   src/iwm7000_radio_main.cpp
   src/iwm7000.cpp
   src/iwm7000_fw.cpp
 )
-target_compile_definitions(nekodrop-radio-iwm7000radio PRIVATE ${IWM7000_DEFS})
-target_compile_options(nekodrop-radio-iwm7000radio PRIVATE ${IWM7000_OPTS})
-target_link_libraries(nekodrop-radio-iwm7000radio PRIVATE radiocommon winmm advapi32 bcrypt)
+target_compile_definitions(nekodrop-radio-iwm7000 PRIVATE ${IWM7000_DEFS})
+target_compile_options(nekodrop-radio-iwm7000 PRIVATE ${IWM7000_OPTS})
+target_link_libraries(nekodrop-radio-iwm7000 PRIVATE radiocommon winmm advapi32 bcrypt)
 
 add_executable(iwm7000_selftest
   src/iwm7000_selftest.cpp

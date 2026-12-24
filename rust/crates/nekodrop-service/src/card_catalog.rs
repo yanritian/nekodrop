@@ -54,7 +54,7 @@ pub enum ChipKind {
     Iwx,
     /// Intel 9000-series (Wireless-AC 9560, 8086:A370): nekodrop-radio-iwm.exe (iwmradio/). On-demand only.
     Iwm,
-    /// Intel 7000-series (Wireless-AC 3168, 8086:24FB): nekodrop-radio-iwm7000.exe (iwm7000radio/). On-demand only.
+    /// Intel 7000-series (Wireless-AC 3168, 8086:24FB): nekodrop-radio-iwm7000.exe (iwm7000/). On-demand only.
     Iwm7000,
     Rtl8852,
     /// RTL8821CE (10EC:C821, Jaguar2 C8821C, 1T1R) on the devourer 88xx PCIe plane.
@@ -596,7 +596,7 @@ pub fn builtin_profiles() -> Vec<AdapterProfile> {
             INTEL_PROVIDERS,
             None,
         ),
-        // Intel 7000-series (Wireless-AC 3168, 8086:24FB, iwm7000radio/):
+        // Intel 7000-series (Wireless-AC 3168, 8086:24FB, iwm7000/):
         // experimental, AWDL monitor and inject only (on-demand), 8 KiB BAR0.
         pcie(
             "8086",

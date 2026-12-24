@@ -29,7 +29,7 @@ on:
       - 'iwxradio/tests/**'
       - 'iwxradio/radio.json'
       - 'iwmradio/**'
-      - 'iwm7000radio/**'
+      - 'iwm7000/**'
       - 'rtw89radio/**'
       - 'qcaradio/**'
       - 'scripts/**'

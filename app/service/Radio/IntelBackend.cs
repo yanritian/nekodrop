@@ -79,7 +79,7 @@ public sealed class IwmChip : IChipModule
     public IEnumerable<string> ChipArgs(RadioStart s) => s.FirmwareCountry is { } c ? ["--country", c] : [];
 }
 
-/// <summary>Intel 7000-series (Wireless-AC 3168, 8086:24FB, iwm7000radio/): on-demand monitor/inject, takes --country when known.</summary>
+/// <summary>Intel 7000-series (Wireless-AC 3168, 8086:24FB, iwm7000/): on-demand monitor/inject, takes --country when known.</summary>
 public sealed class Iwm7000Chip : IChipModule
 {
     public ChipKind Kind => ChipKind.Iwm7000;

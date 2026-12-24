@@ -65,7 +65,7 @@ $WifiChips = @{
   '8086:2729' = @('intel-fw', 'Intel Ma (Meteor Lake CNVi)')
   # Intel cards before the AX200 generation (Linux iwlwifi's 7000/8000/9000 device
   # IDs): upstream has firmware, but loading it and the queues work differently.
-  # The AC 3168 (7000-series, 8086:24FB) is the one ported exception via iwm7000radio.
+  # The AC 3168 (7000-series, 8086:24FB) is the one ported exception via iwm7000.
   '8086:08B1' = @('intel-old', 'Intel Wireless-AC 7260')
   '8086:08B2' = @('intel-old', 'Intel Wireless-AC 7260')
   '8086:08B3' = @('intel-old', 'Intel Wireless-AC 3160')

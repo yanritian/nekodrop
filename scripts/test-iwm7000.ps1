@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
   Intel Dual Band Wireless-AC 3168 (PCI\VEN_8086&DEV_24FB&SUBSYS_21108086&REV_10)
-  iwm7000radio 真机只读验证与日志分阶段解析。
+  iwm7000 真机只读验证与日志分阶段解析。
 
 .DESCRIPTION
   只读/低风险：不安装驱动、不接管网卡、不启停服务、不启动 radio、不调用 restore.ps1。
@@ -52,8 +52,8 @@ $EngineLogs         = @((Join-Path $EngineDir 'engine.log.old'), (Join-Path $Eng
 
 # The five bring-up stages of add-wifi-card Stage 3, in order.
 # The radio contract is radiocommon/include/radio_link.h + the `radio: ` text in
-# .agents/skills/add-wifi-card/references/radio-bringup.md; iwm7000radio may
-# prefix lines with "iwm7000radio:" / "iwm7000:" / "radio:", so patterns allow both.
+# .agents/skills/add-wifi-card/references/radio-bringup.md; iwm7000 may
+# prefix lines with "iwm7000:" / "iwm7000:" / "radio:", so patterns allow both.
 $PipelineStages = @(
   [pscustomobject]@{
     Id       = 'bus'
@@ -256,7 +256,7 @@ if (-not $NoWrite) {
 }
 Init-Redaction
 
-Write-Section 'iwm7000radio 真机只读验证 / 日志分阶段解析'
+Write-Section 'iwm7000 真机只读验证 / 日志分阶段解析'
 Write-Line "脚本阶段: $Stage | 时间: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 Write-Line "目标硬件: $ExpectedHardwareId | 目标系统: Windows 10 build $ExpectedBuild"
 Write-Line '边界: 只读，不安装驱动、不接管网卡、不启停服务、不启动 radio、不调用 restore.ps1。'
@@ -525,10 +525,10 @@ function Write-IssueChecklist($Preflight, $Results, $Evidence) {
   $sb = New-Object System.Text.StringBuilder
   function A([string]$s = '') { [void]$sb.AppendLine($s) }
 
-  A '# iwm7000radio / AC 3168 真机验证清单（已脱敏，发布前请再目视复核）'
+  A '# iwm7000 / AC 3168 真机验证清单（已脱敏，发布前请再目视复核）'
   A ''
   A "生成时间: $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
-  A "目标硬件: ``$ExpectedHardwareId`` | 后端 id: ``nekodrop-iwm7000radio`` | 模式: On-Demand only"
+  A "目标硬件: ``$ExpectedHardwareId`` | 后端 id: ``nekodrop-iwm7000`` | 模式: On-Demand only"
   A ''
   A '## 环境'
   A ''

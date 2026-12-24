@@ -243,7 +243,7 @@ impl Supervisor {
             Some(&cfg.country),
         );
         // Built-in chip modules adapt the start before the vendor grammar builds
-        // args: Intel 9000 (iwmradio) and 7000 (iwm7000radio, 8086:24FB) only add
+        // args: Intel 9000 (iwmradio) and 7000 (iwm7000, 8086:24FB) only add
         // --country when known, and their on-demand capability disables station/concurrent flags.
         let mut start = RadioStart::new(c.profile.clone(), ch);
         start.instance_id = Some(c.instance_id.clone());

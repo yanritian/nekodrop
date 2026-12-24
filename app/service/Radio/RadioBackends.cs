@@ -27,7 +27,7 @@ public enum ChipKind
     Iwx,
     /// <summary>Intel 9000-series (Wireless-AC 9560, 8086:A370): nekodrop-radio-iwm.exe (iwmradio/). Monitor and inject only.</summary>
     Iwm,
-    /// <summary>Intel 7000-series (Wireless-AC 3168, 8086:24FB): nekodrop-radio-iwm7000.exe (iwm7000radio/). Monitor and inject only.</summary>
+    /// <summary>Intel 7000-series (Wireless-AC 3168, 8086:24FB): nekodrop-radio-iwm7000.exe (iwm7000/). Monitor and inject only.</summary>
     Iwm7000,
     /// <summary>Realtek RTL8852CE / RTL8822CE / RTL8852BE: winawdl's devourer radio, nekodrop-radio-rtl.exe. Monitor and inject only.</summary>
     Rtl8852,

@@ -808,7 +808,7 @@ mod tests {
         assert_eq!(iwm9560.len(), 1);
         assert_eq!(iwm9560[0].name, "iwlwifi-9000-pu-b0-jf-b0-46.ucode");
 
-        // Intel 3168 (7000-series, 8086:24FB, iwm7000radio) fetches both API 29 ucodes:
+        // Intel 3168 (7000-series, 8086:24FB, iwm7000) fetches both API 29 ucodes:
         // 3168-29 (1x1 default) and 7265D-29 (optional --fw-7265d comparison).
         let iwm7000 = plan_for_devices(&["PCI\\VEN_8086&DEV_24FB&SUBSYS_21108086&REV_10\\3&1".into()]).unwrap();
         assert_eq!(iwm7000.len(), 2);

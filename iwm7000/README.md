@@ -1,4 +1,4 @@
-# iwm7000radio — Intel Wireless-AC 3168 (7000 系) 实验性 On-Demand Radio
+# iwm7000 — Intel Wireless-AC 3168 (7000 系) 实验性 On-Demand Radio
 
 PCI `8086:24FB`（`SUBSYS_21108086&REV_10`），Windows 10 19045，UMDF `winawdl_regproxy` + 用户态 C++20，
 NPP-Radio v1 管道 `\\.\pipe\winawdl-radio`（`radiocommon/include/radio_link.h`，`RADIO_LINK_VERSION=3`）。
@@ -37,19 +37,19 @@ OpenBSD `if_iwm.c` / `if_iwmreg.h` / `if_iwmvar.h`、ForbiddenItlwm `96ff71e0`�
 $env:VSINSTALLDIR = 'D:\VSBuildTools'
 . .\scripts\toolchain.ps1
 $t = Initialize-Toolchain
-& $t.CMake -S .\iwm7000radio -B D:\tmp\iwm7000-build -G Ninja `
+& $t.CMake -S .\iwm7000 -B D:\tmp\iwm7000-build -G Ninja `
   "-DCMAKE_MAKE_PROGRAM=$($t.Ninja)" "-DCMAKE_CXX_COMPILER=$($t.Cl)" `
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
 & $t.CMake --build D:\tmp\iwm7000-build
 & D:\tmp\iwm7000-build\iwm7000_selftest.exe --fw-dir D:\tmp\iwm7000-research\fw
 ```
 
-产物：`nekodrop-radio-iwm7000radio.exe`、`iwm7000_probe.exe`、`iwm7000_selftest.exe`。
+产物：`nekodrop-radio-iwm7000.exe`、`iwm7000_probe.exe`、`iwm7000_selftest.exe`。
 
 ## 运行与日志
 
 ```
-nekodrop-radio-iwm7000radio.exe 44 --width 80 --country US --fw-dir <dir>
+nekodrop-radio-iwm7000.exe 44 --width 80 --country US --fw-dir <dir>
 ```
 
 所有阶段日志带 `radio: ` 前缀：`STAGE 1`（RegProxy/HW_REV/APMG）、`STAGE 2`（DMA 环/close_ops）、

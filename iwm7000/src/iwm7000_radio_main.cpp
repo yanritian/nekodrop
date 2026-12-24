@@ -234,14 +234,14 @@ struct PendingCmd {
 
 int main(int argc, char **argv) {
   if (argc < 2) {
-    std::fputs("usage: nekodrop-radio-iwm7000radio <channel> [--width 20|40|80] [--country XX] "
+    std::fputs("usage: nekodrop-radio-iwm7000 <channel> [--width 20|40|80] [--country XX] "
                "[--fw-dir DIR] [--fw PATH] [--fw-7265d] [--no-fw-sha] [--bt-coex 1|2|3] [--txop US]\n",
                stderr);
     return 2;
   }
   int init_ch = std::atoi(argv[1]);
   if (init_ch <= 0 || init_ch > 165) {
-    std::fputs("nekodrop-radio-iwm7000radio: invalid channel\n", stderr);
+    std::fputs("nekodrop-radio-iwm7000: invalid channel\n", stderr);
     return 2;
   }
 

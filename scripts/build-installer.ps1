@@ -70,7 +70,7 @@ if ($Offline -or $wpf -or $BundleFirmware) {
 }
 'radio (Intel Wireless-AC 3168 / iwm7000)'
 & "$PSScriptRoot\build-radio-iwm7000.ps1" | Out-Null
-$iwm7000Build = "$repo\build\iwm7000radio"
+$iwm7000Build = "$repo\build\iwm7000"
 Copy-Item "$iwm7000Build\nekodrop-radio-iwm7000.exe" "$stage\radio\"
 if ($Offline -or $wpf -or $BundleFirmware) {
   Copy-Item "$iwm7000Build\firmware\iwlwifi-3168-29.ucode", "$iwm7000Build\firmware\iwlwifi-7265D-29.ucode" "$stage\radio\firmware\"

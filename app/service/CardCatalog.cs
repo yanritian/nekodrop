@@ -180,7 +180,7 @@ public static class CardCatalog
         // experimental, AWDL monitor and inject only (on-demand), 8 KiB BAR0.
         new AdapterProfile("8086", "A370", "Intel", "Wireless-AC 9560 (9000, experimental)", ChipKind.Iwm, IwmCaps,
             ProxyInf, ProxyService, ProxyProvider, IntelProviders, Active: true),
-        // Built-in Intel 7000-series Wireless-AC 3168 (iwm7000radio/, nekodrop-radio-iwm7000.exe):
+        // Built-in Intel 7000-series Wireless-AC 3168 (iwm7000/, nekodrop-radio-iwm7000.exe):
         // experimental, AWDL monitor and inject only (on-demand), 8 KiB BAR0.
         new AdapterProfile("8086", "24FB", "Intel", "Wireless-AC 3168 (7000, experimental)", ChipKind.Iwm7000, Iwm7000Caps,
             ProxyInf, ProxyService, ProxyProvider, IntelProviders, Active: true),

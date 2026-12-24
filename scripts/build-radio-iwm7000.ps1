@@ -1,5 +1,5 @@
 # Builds the Intel Wireless-AC 3168 (7000-series, 8086:24FB) probe, radio daemon
-# and offline self-test into build\iwm7000radio, then stages both API 29 firmwares
+# and offline self-test into build\iwm7000, then stages both API 29 firmwares
 # (3168-29 default, 7265D-29 optional comparison) and their license.
 # Links statically against the MSVC runtime (/MT).
 $ErrorActionPreference = 'Stop'
@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path $PSScriptRoot -Parent
 $tools = Initialize-Toolchain
-$src = Join-Path $repo 'iwm7000radio'
+$src = Join-Path $repo 'iwm7000'
 $fwSource = Join-Path $repo 'third_party\linux-firmware-iwm7000'
 $fwFiles = 'iwlwifi-3168-29.ucode', 'iwlwifi-7265D-29.ucode', 'LICENCE.iwlwifi_firmware'
 foreach ($file in $fwFiles) {
@@ -16,10 +16,10 @@ foreach ($file in $fwFiles) {
   }
 }
 if (-not (Test-Path (Join-Path $src 'CMakeLists.txt'))) {
-  throw "iwm7000radio sources missing at $src."
+  throw "iwm7000 sources missing at $src."
 }
 
-$build = Join-Path $repo 'build\iwm7000radio'
+$build = Join-Path $repo 'build\iwm7000'
 & $tools.CMake -S $src -B $build -G Ninja `
   "-DCMAKE_MAKE_PROGRAM=$($tools.Ninja)" `
   "-DCMAKE_CXX_COMPILER=$($tools.Cl)" `
