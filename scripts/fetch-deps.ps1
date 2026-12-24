@@ -8,7 +8,7 @@
 #   winlibs MinGW   GCC for awdld
 #   WDK (NuGet)     UMDF headers and tools, only when no WDK is installed
 # Pinned to the versions nekodrop is tested with; the downloads are checked by SHA-256.
-param([switch]$Rtw89Only, [switch]$IwmOnly, [switch]$QcaOnly, [switch]$WirDropOnly)
+param([switch]$Rtw89Only, [switch]$IwmOnly, [switch]$Iwm7000Only, [switch]$QcaOnly, [switch]$WirDropOnly)
 
 $ErrorActionPreference = 'Stop'
 $tp = Join-Path (Split-Path $PSScriptRoot -Parent) 'third_party'
@@ -62,6 +62,25 @@ function Get-IwmFirmware {
   "linux-firmware (Intel 9560 / 9000-series) @ $($lfw.Substring(0, 7))"
 }
 
+# Intel 7000-series (AC 3168 / 8086:24FB, also 3165): API 29 ucode from the same
+# pinned linux-firmware commit. iwlwifi-3168-29.ucode is byte-identical to
+# ForbiddenItlwm's itlwm/firmware/iwm-3168-29 and declares the 3168's 1x1 chains;
+# iwlwifi-7265D-29.ucode is the shared 3165/7265D variant from issues #349/#401.
+$iwm7000Firmware = @(
+  @('intel/iwlwifi/iwlwifi-7265D-29.ucode', 'c52bcaa0595f64d5fb32b7db3dd4b832ea7bf78f1037bcafc19d9c0f5c5c617e'),
+  @('intel/iwlwifi/iwlwifi-3168-29.ucode', '3afae7bf4bb5fbb83a895ec7ad097b9fd20b7d8794f405c2823cbea5284e65c3'),
+  @('LICENSES/LICENCE.iwlwifi_firmware', '16D5040C7CF851FC693B7542E20870935B99802533EA1BFD231C377A2305E5C5')
+)
+function Get-Iwm7000Firmware {
+  $iwm7000Fw = Join-Path $tp 'linux-firmware-iwm7000'
+  New-Item -ItemType Directory -Force $iwm7000Fw | Out-Null
+  foreach ($f in $iwm7000Firmware) {
+    Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/$($f[0])" `
+             (Join-Path $iwm7000Fw (Split-Path $f[0] -Leaf)) $f[1]
+  }
+  "linux-firmware (Intel 3165/3168 / 7000-series) @ $($lfw.Substring(0, 7))"
+}
+
 $qcaFirmware = @(
   @('ath12k/WCN7850/hw2.0/ncm865/amss.bin',   'amss.bin',    'FFBCCCBDFB19402B734132544D30C4C6DD940E71FE6C530AC11E9C6F494B3477'),
   @('ath12k/WCN7850/hw2.0/ncm865/m3.bin',     'm3.bin',      '0E72F44DF7DEFC269FE92DCEA25D4D409046C04B77D41C510C52879B3DFC1055'),
@@ -84,6 +103,10 @@ if ($Rtw89Only) {
 }
 if ($IwmOnly) {
   Get-IwmFirmware
+  return
+}
+if ($Iwm7000Only) {
+  Get-Iwm7000Firmware
   return
 }
 if ($QcaOnly) {
@@ -189,6 +212,9 @@ Get-Rtw89Firmware
 
 # Intel Wireless-AC 9560 (9000-series, 8086:A370) API 46 firmware and licence.
 Get-IwmFirmware
+
+# Intel Wireless-AC 3168/3165 (7000-series, 8086:24FB / 8086:3165) API 29 firmware and licence.
+Get-Iwm7000Firmware
 
 # Qualcomm WCN7850 (FastConnect 7800 / NCM865) firmware and notice from the same pinned linux-firmware commit.
 Get-QcaFirmware
