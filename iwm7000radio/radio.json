@@ -1,0 +1,27 @@
+{
+  "api": 1,
+  "id": "nekodrop-iwm7000radio",
+  "name": "Intel Wireless-AC 3168 (iwm7000radio)",
+  "version": "0.1.0",
+  "author": "NekoDrop",
+  "exe": "nekodrop-radio-iwm7000radio.exe",
+  "stop": "quit-check-exit",
+  "grammar": "npp-v1",
+  "capabilities": {
+    "concurrentWifi": false,
+    "highThroughput": false,
+    "structuredEvents": false,
+    "passiveChannelFallback": true
+  },
+  "adapters": [
+    {
+      "bus": "pcie",
+      "vendorId": "8086",
+      "deviceId": "24FB",
+      "vendorName": "Intel",
+      "familyName": "Wireless-AC 3168 (7000 / 7265D, experimental)",
+      "vendorProviderPatterns": ["Intel"],
+      "minBarBytes": "0x2000"
+    }
+  ]
+}
