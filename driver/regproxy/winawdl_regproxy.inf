@@ -51,6 +51,7 @@ HKR,,Icon,,"-5"
 %DeviceDesc% = RegProxy, PCI\VEN_8086&DEV_A840
 %DeviceDesc% = RegProxy, PCI\VEN_8086&DEV_E440
 %DeviceDesc% = RegProxy, PCI\VEN_8086&DEV_A370
+%DeviceDescIwm7000% = RegProxy, PCI\VEN_8086&DEV_24FB
 %DeviceDescRtl% = RegProxy, PCI\VEN_10EC&DEV_C852
 %DeviceDescRtl8822% = RegProxy, PCI\VEN_10EC&DEV_C822
 %DeviceDescRtl8821% = RegProxy, PCI\VEN_10EC&DEV_C821
@@ -136,6 +137,7 @@ ServiceBinary      = %13%\winawdl_regproxy.dll
 Provider   = "winairdrop project"
 ClassName  = "winawdl user-space radios"
 DeviceDesc = "Intel Wi-Fi user-space register proxy (nekodrop)"
+DeviceDescIwm7000 = "Intel Wireless-AC 3168 user-space register proxy (nekodrop)"
 DeviceDescRtl = "Realtek RTL8852CE user-space register proxy (nekodrop)"
 DeviceDescRtl8822 = "Realtek RTL8822CE user-space register proxy (nekodrop)"
 DeviceDescRtl8821 = "Realtek RTL8821CE user-space register proxy (nekodrop)"

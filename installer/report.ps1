@@ -45,6 +45,7 @@ $WifiChips = @{
   '8086:2729' = @('intel-fw', 'Intel Ma (Meteor Lake CNVi)')
   # Intel cards before the AX200 generation (Linux iwlwifi's 7000/8000/9000 device
   # IDs): upstream has firmware, but loading it and the queues work differently.
+  # The AC 3168 (7000-series, 8086:24FB) is the one ported exception via iwm7000radio.
   '8086:08B1' = @('intel-old', 'Intel Wireless-AC 7260')
   '8086:08B2' = @('intel-old', 'Intel Wireless-AC 7260')
   '8086:08B3' = @('intel-old', 'Intel Wireless-AC 3160')
@@ -52,7 +53,7 @@ $WifiChips = @{
   '8086:095A' = @('intel-old', 'Intel Wireless-AC 7265')
   '8086:095B' = @('intel-old', 'Intel Wireless-AC 7265')
   '8086:3166' = @('intel-old', 'Intel Wireless-AC 3165')
-  '8086:24FB' = @('intel-old', 'Intel Wireless-AC 3168')
+  '8086:24FB' = @('supported-iwm7000', 'Intel Wireless-AC 3168 (7000, experimental)')
   '8086:24F3' = @('intel-old', 'Intel Wireless-AC 8260')
   '8086:24F4' = @('intel-old', 'Intel Wireless-AC 8260')
   '8086:24FD' = @('intel-old', 'Intel Wireless-AC 8265')
@@ -127,6 +128,7 @@ $WifiChips = @{
 $WifiKinds = @{
   'supported'     = @('supported by nekodrop', '')
   'supported-iwm' = @('supported by nekodrop (experimental, on-demand AirDrop; built-in Intel 9000-series iwm backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers. Please post a diagnostic report in an issue whether it works or not.')
+  'supported-iwm7000' = @('supported by nekodrop (experimental, on-demand AirDrop; built-in Intel 7000-series iwm7000 backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers. Please post a diagnostic report in an issue whether it works or not.')
   'lan-share-only' = @('not supported for AirDrop; LAN-share-only mode is available', 'Keep the Windows Wi-Fi driver. Xiaomi HyperOS Share uses the normal LAN; nekodrop must not take over this card.')
   'supported-mtk' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-mt7925' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek MT7925 backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
@@ -549,6 +551,8 @@ if ($SelfTest) {
     @('PCI\VEN_8086&DEV_24FD&SUBSYS_10108086&REV_78\4&1', 'intel-old', 'Intel Wireless-AC 8265'),
     @('PCI\VEN_8086&DEV_A370&SUBSYS_00348086&REV_10\3&11583659&0&A3', 'supported-iwm', 'Intel Wireless-AC 9560 (9000, experimental)'),
     @('pci\ven_8086&dev_a370&subsys_00348086', 'supported-iwm', 'Intel Wireless-AC 9560 (9000, experimental)'),
+    @('PCI\VEN_8086&DEV_24FB&SUBSYS_21108086&REV_10\3&11583659&0&A3', 'supported-iwm7000', 'Intel Wireless-AC 3168 (7000, experimental)'),
+    @('pci\ven_8086&dev_24fb&subsys_21108086', 'supported-iwm7000', 'Intel Wireless-AC 3168 (7000, experimental)'),
     @('PCI\VEN_8086&DEV_1234&SUBSYS_00008086\4&1', 'intel-other', 'Intel 1234 (not in nekodrop''s table)'),
     @('PCI\VEN_10EC&DEV_C852&SUBSYS_C85210EC&REV_00\4&1&0&00E8', 'supported-rtl', 'Realtek RTL8852CE'),
     @('pci\ven_10ec&dev_c852&subsys_c85210ec', 'supported-rtl', 'Realtek RTL8852CE'),
@@ -632,6 +636,9 @@ if ($SelfTest) {
   if ($rtw89Card.Status -notmatch 'on-demand' -or $rtw89Card.Status -notmatch 'RTL8922AE') { $fail += "10EC:8922 status missing on-demand/RTL8922AE: $($rtw89Card.Status)" }
   $iwmCard = Classify-WifiCard 'PCI\VEN_8086&DEV_A370&SUBSYS_00348086&REV_10\3&1'
   if ($iwmCard.Status -notmatch 'on-demand' -or $iwmCard.Status -notmatch 'experimental') { $fail += "8086:A370 status missing on-demand/experimental: $($iwmCard.Status)" }
+  $iwm7000Card = Classify-WifiCard 'PCI\VEN_8086&DEV_24FB&SUBSYS_21108086&REV_10\3&1'
+  if ($iwm7000Card.Status -notmatch 'on-demand' -or $iwm7000Card.Status -notmatch 'experimental') { $fail += "8086:24FB status missing on-demand/experimental: $($iwm7000Card.Status)" }
+  if (Test-KnownWifiId 'PCI\VEN_8086&DEV_24FB0&SUBSYS_21108086') { $fail += '5-digit DEV_24FB0 matched as Intel 3168 (iwm7000)' }
   $qcaCard = Classify-WifiCard 'PCI\VEN_17CB&DEV_1107&SUBSYS_E0F7105B&REV_01\4&1'
   if ($qcaCard.Status -notmatch 'on-demand' -or $qcaCard.Status -notmatch 'WCN7850') { $fail += "17CB:1107 status missing on-demand/WCN7850: $($qcaCard.Status)" }
   $qcaVerified = [pscustomobject]@{ InstanceId = 'PCI\VEN_17CB&DEV_1107&SUBSYS_E0F7105B&REV_01\4&1'; FriendlyName = 'Qualcomm FastConnect 7800' }
@@ -986,7 +993,7 @@ function Wireless-Summary($dev) {
   $hw = if ($c.Bus -and $c.HardwareId -and $c.HardwareId -ne $c.Bus) { "$($c.Bus)\$($c.HardwareId)" } else { $c.HardwareId }
   return "$(Dev-Name $dev) (``$(Redact $hw)``): $($c.Chip), $($c.Status)"
 }
-$procs = @('nekodrop-radio', 'nekodrop-radio-iwm', 'nekodrop-radio-rtl', 'nekodrop-radio-rtw89', 'nekodrop-radio-qca', 'nekodrop-radio-mt', 'nekodrop-radio-mtk', 'awdld', 'nekodrop', 'nekodrop-service-rs', 'NekoDropService') | ForEach-Object {
+$procs = @('nekodrop-radio', 'nekodrop-radio-iwm', 'nekodrop-radio-iwm7000', 'nekodrop-radio-rtl', 'nekodrop-radio-rtw89', 'nekodrop-radio-qca', 'nekodrop-radio-mt', 'nekodrop-radio-mtk', 'awdld', 'nekodrop', 'nekodrop-service-rs', 'NekoDropService') | ForEach-Object {
   $p = Get-Process $_ -ErrorAction SilentlyContinue
   if ($p) { "$_ (running)" } else { "$_ (not running)" }
 }

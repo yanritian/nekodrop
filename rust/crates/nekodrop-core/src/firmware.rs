@@ -217,6 +217,19 @@ const IWL_9000_JF: FirmwareBlob = FirmwareBlob {
     sha256: "9A0C5D938646942F9798E6212579C25771E4BB44301CD409B82ABE361CA2C3E0",
     origin: FirmwareOrigin::LinuxFirmware("intel/iwlwifi/iwlwifi-9000-pu-b0-jf-b0-46.ucode"),
 };
+// ---- Intel 7000-series (Wireless-AC 3168, 8086:24FB) linux-firmware API 29 blobs ----
+// Pinned to the same linux-firmware commit as scripts/fetch-deps.ps1 -Iwm7000Only.
+// 3168-29 (1x1) is the default; 7265D-29 (2x2) is the optional comparison firmware.
+const IWL_3168_29: FirmwareBlob = FirmwareBlob {
+    name: "iwlwifi-3168-29.ucode",
+    sha256: "3AFAE7BF4BB5FBB83A895EC7AD097B9FD20B7D8794F405C2823CBEA5284E65C3",
+    origin: FirmwareOrigin::LinuxFirmware("intel/iwlwifi/iwlwifi-3168-29.ucode"),
+};
+const IWL_7265D_29: FirmwareBlob = FirmwareBlob {
+    name: "iwlwifi-7265D-29.ucode",
+    sha256: "C52BCAA0595F64D5FB32B7DB3DD4B832EA7BF78F1037BCACF19D9C0F5C5C617E",
+    origin: FirmwareOrigin::LinuxFirmware("intel/iwlwifi/iwlwifi-7265D-29.ucode"),
+};
 
 // ---- Realtek RTL8922AE blobs ----
 const RTW8922A_0: FirmwareBlob = FirmwareBlob {
@@ -355,6 +368,7 @@ const INTEL_BZ_A840_SET: &[FirmwareBlob] = &[IWL_BZ_FM, IWL_BZ_GF, IWL_BZ_GF_PNV
 const INTEL_MA_7E40_SET: &[FirmwareBlob] = &[IWL_MA_GF, IWL_MA_GF_PNVM, IWL_MA_HR];
 const INTEL_SC_E440_SET: &[FirmwareBlob] = &[IWL_SC_GF, IWL_SC_WH];
 const INTEL_9000_SET: &[FirmwareBlob] = &[IWL_9000_JF];
+const INTEL_7000_SET: &[FirmwareBlob] = &[IWL_3168_29, IWL_7265D_29];
 const RTW8922A_SET: &[FirmwareBlob] = &[RTW8922A_0, RTW8922A_1, RTW8922A_2, RTW8922A_3, RTW8922A_4];
 const MT7902_SET: &[FirmwareBlob] = &[MT7902_RAM, MT7902_PATCH];
 const MT7921_SET: &[FirmwareBlob] = &[MT7961_PATCH_1A, MT7961_RAM_1A, MT7961_PATCH_1, MT7961_RAM_1];
@@ -429,6 +443,8 @@ pub fn blobs_for_vid_pid(vid: &str, pid: &str) -> Option<&'static [FirmwareBlob]
         ("8086", "E440") => Some(INTEL_SC_E440_SET),
         // Intel 9000-series CNVi (Wireless-AC 9560, Jefferson Peak B0)
         ("8086", "A370") => Some(INTEL_9000_SET),
+        // Intel 7000-series (Wireless-AC 3168, 3168-29 default / 7265D-29 optional)
+        ("8086", "24FB") => Some(INTEL_7000_SET),
         // Realtek RTL8922AE / RTL8922AE-VS
         ("10EC", "8922" | "892B") => Some(RTW8922A_SET),
         // Realtek devourer-based PCIe & USB adapters (embedded firmware)
@@ -791,6 +807,19 @@ mod tests {
         let iwm9560 = plan_for_devices(&["PCI\\VEN_8086&DEV_A370&SUBSYS_00348086&REV_10\\3&1".into()]).unwrap();
         assert_eq!(iwm9560.len(), 1);
         assert_eq!(iwm9560[0].name, "iwlwifi-9000-pu-b0-jf-b0-46.ucode");
+
+        // Intel 3168 (7000-series, 8086:24FB, iwm7000radio) fetches both API 29 ucodes:
+        // 3168-29 (1x1 default) and 7265D-29 (optional --fw-7265d comparison).
+        let iwm7000 = plan_for_devices(&["PCI\\VEN_8086&DEV_24FB&SUBSYS_21108086&REV_10\\3&1".into()]).unwrap();
+        assert_eq!(iwm7000.len(), 2);
+        assert_eq!(iwm7000[0].name, "iwlwifi-3168-29.ucode");
+        assert_eq!(iwm7000[0].sha256, IWL_3168_29.sha256);
+        assert_eq!(iwm7000[1].name, "iwlwifi-7265D-29.ucode");
+        assert_eq!(iwm7000[1].sha256, IWL_7265D_29.sha256);
+        assert_eq!(
+            iwm7000[0].origin,
+            FirmwareOrigin::LinuxFirmware("intel/iwlwifi/iwlwifi-3168-29.ucode")
+        );
     }
 
     #[test]
@@ -799,14 +828,14 @@ mod tests {
             "8086:02F0", "8086:06F0", "8086:34F0", "8086:3DF0", "8086:4DF0", "8086:43F0",
             "8086:A0F0", "8086:2723", "8086:2725", "8086:7A70", "8086:7AF0", "8086:51F0",
             "8086:51F1", "8086:54F0", "8086:7F70", "8086:272B", "8086:7740", "8086:A840",
-            "8086:7E40", "8086:E440", "8086:A370", "10EC:8922", "10EC:892B", "10EC:B852", "10EC:B85B", "10EC:C852",
+            "8086:7E40", "8086:E440", "8086:A370", "8086:24FB", "10EC:8922", "10EC:892B", "10EC:B852", "10EC:B85B", "10EC:C852",
             "10EC:C821", "10EC:C822", "2357:0150", "0BDA:C820", "14C3:7902", "14C3:7920", "14C3:7961", "14C3:0608",
             "14C3:7922", "0B48:7922", "14C3:0616", "14C3:7925", "14C3:0717", "14C3:7927", "14C3:6639",
             "14C3:0738", "17CB:1107",
         ];
         let plan = plan_for_devices(&all_ids.iter().map(|s| s.to_string()).collect::<Vec<_>>())
             .expect("every supported card must map");
-        assert_eq!(plan.len(), 47);
+        assert_eq!(plan.len(), 49);
         for b in &plan {
             assert_eq!(b.sha256.len(), 64, "bad sha256 len for {}", b.name);
             assert!(

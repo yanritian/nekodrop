@@ -447,8 +447,8 @@ fn run_selftest() -> Result<String, String> {
     known_networks::selftest();
     icmp::selftest();
     let profiles = card_catalog::builtin_profiles();
-    if profiles.len() != 44 {
-        return Err(format!("expected 44 profiles, got {}", profiles.len()));
+    if profiles.len() != 45 {
+        return Err(format!("expected 45 profiles, got {}", profiles.len()));
     }
     let ax210 = card_catalog::classify_instance_id(r"PCI\VEN_8086&DEV_2725&SUBSYS_00248086\4&1")
         .ok_or_else(|| "failed to classify AX210 profile".to_string())?;
@@ -456,6 +456,26 @@ fn run_selftest() -> Result<String, String> {
         radio_backends::build_radio_launch(&radio_backends::RadioStart::new(ax210.clone(), 149));
     if launch.exe_name != "nekodrop-radio.exe" {
         return Err(format!("unexpected AX210 radio exe: {}", launch.exe_name));
+    }
+    let iwm7000 = card_catalog::classify_instance_id(
+        r"PCI\VEN_8086&DEV_24FB&SUBSYS_21108086&REV_10\3&11583659&0&A3",
+    )
+    .ok_or_else(|| "failed to classify Intel AC 3168 profile".to_string())?;
+    if iwm7000.chip != card_catalog::ChipKind::Iwm7000
+        || iwm7000.capabilities.supports_concurrent_wifi
+    {
+        return Err("unexpected Intel AC 3168 on-demand profile".into());
+    }
+    let iwm7000_launch = radio_backends::build_radio_launch(&radio_backends::RadioStart::new(
+        iwm7000, 44,
+    ));
+    if iwm7000_launch.exe_name != "nekodrop-radio-iwm7000.exe"
+        || iwm7000_launch.args != ["44", "--width", "80"]
+    {
+        return Err(format!(
+            "unexpected Intel AC 3168 radio launch: {} {:?}",
+            iwm7000_launch.exe_name, iwm7000_launch.args
+        ));
     }
     let mut gate = passive_wake_gate::PassiveWakeGate::new();
     let now = std::time::Instant::now();

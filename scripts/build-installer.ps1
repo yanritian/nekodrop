@@ -1,6 +1,7 @@
 # Builds every part of nekodrop, stages it in build\stage, and makes
 # build\nekodrop-<version>-setup.exe with Inno Setup 6 (or a zip without it).
 #   radio\    nekodrop-radio.exe (Intel) + Intel firmware, nekodrop-radio-iwm.exe (Intel 9560),
+#             nekodrop-radio-iwm7000.exe (Intel 3168) + 7000-series firmware,
 #             nekodrop-radio-rtl.exe (RTL8852CE), nekodrop-radio-rtw89.exe (RTL8922AE) + Realtek firmware,
 #             nekodrop-radio-mt.exe (MT7902) + nekodrop-radio-mtk.exe (MT7922/MT7921/MT7920) + MediaTek firmware
 #   awdl\     awdld.exe (winawdl's AWDL daemon, OWL) + wintun.dll
@@ -66,6 +67,13 @@ $iwmBuild = "$repo\build\iwmradio"
 Copy-Item "$iwmBuild\nekodrop-radio-iwm.exe" "$stage\radio\"
 if ($Offline -or $wpf -or $BundleFirmware) {
   Copy-Item "$iwmBuild\firmware\iwlwifi-9000-pu-b0-jf-b0-46.ucode" "$stage\radio\firmware\"
+}
+'radio (Intel Wireless-AC 3168 / iwm7000)'
+& "$PSScriptRoot\build-radio-iwm7000.ps1" | Out-Null
+$iwm7000Build = "$repo\build\iwm7000radio"
+Copy-Item "$iwm7000Build\nekodrop-radio-iwm7000.exe" "$stage\radio\"
+if ($Offline -or $wpf -or $BundleFirmware) {
+  Copy-Item "$iwm7000Build\firmware\iwlwifi-3168-29.ucode", "$iwm7000Build\firmware\iwlwifi-7265D-29.ucode" "$stage\radio\firmware\"
 }
 
 'radio (Qualcomm WCN7850)'
@@ -303,6 +311,7 @@ Copy-Item "$repo\third_party\androp\NOTICE.en.md" "$stage\HuaweiShare-NOTICE.md"
 New-Item -ItemType Directory -Force "$stage\licenses" | Out-Null
 Copy-Item "$intel\LICENSE" "$stage\licenses\ForbiddenItlwm-GPL-2.0.txt"
 Copy-Item "$intel\iwlwifi-firmware-license" "$stage\licenses\iwlwifi-firmware.txt"
+Copy-Item "$iwm7000Build\firmware\LICENCE.iwlwifi_firmware" "$stage\licenses\iwm7000-firmware.txt"
 Copy-Item "$repo\third_party\winawdl\LICENSE" "$stage\licenses\winawdl-MIT.txt"
 Copy-Item "$repo\third_party\winawdl\awdl\LICENSE" "$stage\licenses\awdld-GPL-3.0.txt"
 Copy-Item "$repo\third_party\winawdl\airdrop\LICENSE" "$stage\licenses\airdrop-engine-MIT.txt"

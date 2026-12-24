@@ -29,6 +29,7 @@ on:
       - 'iwxradio/tests/**'
       - 'iwxradio/radio.json'
       - 'iwmradio/**'
+      - 'iwm7000radio/**'
       - 'rtw89radio/**'
       - 'qcaradio/**'
       - 'scripts/**'
@@ -299,6 +300,17 @@ jobs:
       - name: Build Intel 9560 radio and self-test
         shell: pwsh
         run: .\scripts\build-radio-iwm.ps1
+  iwm7000:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch Intel AC 3168 (7000-series) firmware
+        shell: pwsh
+        run: .\scripts\fetch-deps.ps1 -Iwm7000Only
+      - name: Build Intel AC 3168 radio and self-test
+        shell: pwsh
+        run: .\scripts\build-radio-iwm7000.ps1
   qca:
     if: github.event_name == 'pull_request'
     runs-on: windows-2025
