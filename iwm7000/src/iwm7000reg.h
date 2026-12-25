@@ -250,6 +250,10 @@ constexpr unsigned IWM_DEF_CMD_PAYLOAD_SIZE      = 320;
 constexpr uint8_t  IWM_DQA_CMD_QUEUE             = 0;
 constexpr uint8_t  IWM_DQA_AUX_QUEUE             = 1;
 constexpr uint8_t  IWM_DQA_INJECT_MONITOR_QUEUE  = 2;
+constexpr uint8_t  IWM_DQA_MIN_DATA_QUEUE        = 10;
+/* 7000 DQA firmware reserves queues 10..17 for TID 0..7 A-MPDU aggregation
+ * (Linux iwlwifi / ForbiddenItlwm IWM_FIRST_AGG_TX_QUEUE). */
+constexpr uint8_t  IWM_AGG_TX_QUEUE              = IWM_DQA_MIN_DATA_QUEUE;
 constexpr uint8_t  IWM_CMD_QUEUE_LEGACY          = 9;
 constexpr uint8_t  IWM_AUX_QUEUE_LEGACY          = 15;
 
@@ -263,8 +267,14 @@ constexpr uint8_t  IWM_TX_FIFO_CMD               = 7;
 constexpr uint8_t  IWM_STATION_ID                = 0;
 constexpr uint8_t  IWM_AUX_STA_ID                = 1;
 constexpr uint8_t  IWM_MONITOR_STA_ID            = 2;
+/* Peer station for firmware-native TX A-MPDU; 0/1/2 are taken by the
+ * reserved/AUX/monitor stations. */
+constexpr uint8_t  IWM_AGG_STA_ID                = 3;
 constexpr uint8_t  IWM_MAC_INDEX_AUX             = 4;
 constexpr uint8_t  IWM_MAX_TID_COUNT             = 8;
+constexpr uint16_t IWM_AGG_SSN_TO_TXQ_IDX(uint16_t ssn) {
+  return static_cast<uint16_t>(ssn & (IWM_TX_RING_COUNT - 1u));
+}
 
 /* ---- Firmware TLV & Paging Constants ---- */
 constexpr uint32_t IWM_CPU1_CPU2_SEPARATOR_SECTION = 0xFFFFCCCCu;
@@ -332,6 +342,7 @@ constexpr uint8_t IWM_TX_ANT_CONFIGURATION_CMD       = 0x98;
 constexpr uint8_t IWM_MAC_PM_POWER_TABLE             = 0xA9;
 constexpr uint8_t IWM_REPLY_RX_PHY_CMD               = 0xC0;
 constexpr uint8_t IWM_REPLY_RX_MPDU_CMD              = 0xC1;
+constexpr uint8_t IWM_BA_NOTIF                       = 0xC5; /* BA received, 7000/9000 */
 constexpr uint8_t IWM_MCC_UPDATE_CMD                 = 0xC8;
 constexpr uint8_t IWM_MCAST_FILTER_CMD               = 0xD0;
 constexpr uint8_t IWM_REPLY_SF_CFG_CMD               = 0xD1;
@@ -450,10 +461,27 @@ constexpr uint32_t IWM_RX_INFO_ENERGY_ANT_ABC_IDX    = 1;
 
 /* TX flags & rate_n_flags */
 constexpr uint32_t IWM_TX_CMD_FLG_ACK                = 1u << 3;
+constexpr uint32_t IWM_TX_CMD_FLG_BA                 = 1u << 5;
+constexpr uint32_t IWM_TX_CMD_FLG_BAR                = 1u << 6;
 constexpr uint32_t IWM_TX_CMD_FLG_SEQ_CTL            = 1u << 13;
+constexpr uint32_t IWM_TX_CMD_FLG_AGG_START          = 1u << 19;
 constexpr uint32_t IWM_TX_CMD_FLG_MH_PAD             = 1u << 20;
 constexpr uint16_t IWM_TX_CMD_OFFLD_PAD              = 1u << 13;
+constexpr uint16_t IWM_TX_CMD_OFFLD_AMSDU            = 1u << 14;
 constexpr uint32_t IWM_TX_CMD_LIFE_TIME_PROBE_RESP   = 40000u;
+
+/* ADD_STA modify_mask (if_iwmreg.h IWM_STA_MODIFY_*). */
+constexpr uint8_t  IWM_STA_MODIFY_TID_DISABLE_TX     = 1u << 1;
+constexpr uint8_t  IWM_STA_MODIFY_QUEUES             = 1u << 7;
+/* ADD_STA station_flags for A-MPDU limits (if_iwmreg.h). */
+constexpr uint32_t IWM_STA_FLG_MAX_AGG_SIZE_SHIFT    = 19;
+constexpr uint32_t IWM_STA_FLG_MAX_AGG_SIZE_64K      = 3u << IWM_STA_FLG_MAX_AGG_SIZE_SHIFT;
+constexpr uint32_t IWM_STA_FLG_MAX_AGG_SIZE_MSK      = 0xFu << IWM_STA_FLG_MAX_AGG_SIZE_SHIFT;
+constexpr uint32_t IWM_STA_FLG_AGG_MPDU_DENS_SHIFT   = 23;
+constexpr uint32_t IWM_STA_FLG_AGG_MPDU_DENS_8US     = 6u << IWM_STA_FLG_AGG_MPDU_DENS_SHIFT;
+constexpr uint32_t IWM_STA_FLG_AGG_MPDU_DENS_MSK     = 7u << IWM_STA_FLG_AGG_MPDU_DENS_SHIFT;
+/* RX PHY flags: set when this MPDU arrived inside an A-MPDU. */
+constexpr uint16_t IWM_RX_RES_PHY_FLAGS_AGG          = 1u << 7;
 constexpr uint32_t IWM_RATE_MCS_HT_MSK               = 1u << 8;
 constexpr uint32_t IWM_RATE_MCS_CCK_MSK              = 1u << 9;
 constexpr uint32_t IWM_RATE_MCS_SGI_MSK              = 1u << 13;
@@ -876,6 +904,25 @@ struct iwm_rx_mpdu_res_start {
   uint16_t assist;
 };
 static_assert(sizeof(iwm_rx_mpdu_res_start) == 4);
+
+/* REPLY_BA_NOTIF (0xC5, API 29): firmware's report of a received Block Ack.
+ * scd_ssn is the first sequence number in the firmware's current BA window,
+ * i.e. all frames before it were acknowledged and their TFD slots can be freed. */
+struct iwm_ba_notif {
+  uint8_t sta_addr[6];
+  uint16_t reserved;
+  uint8_t sta_id;
+  uint8_t tid;
+  uint16_t seq_ctl;
+  uint64_t bitmap;
+  uint16_t scd_flow;
+  uint16_t scd_ssn;
+  uint8_t txed;
+  uint8_t txed_2_done;
+  uint8_t reduced_txp;
+  uint8_t reserved1;
+};
+static_assert(sizeof(iwm_ba_notif) == 28);
 
 struct iwm_tx_cmd {
   uint16_t len;

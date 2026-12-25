@@ -10,6 +10,7 @@
 #include <cstring>
 #include <sstream>
 
+#include "awdl_policy.h"
 #include "plat.h"
 
 namespace {
@@ -23,6 +24,13 @@ constexpr size_t kDmaScanPages = 65536;
 constexpr size_t kDmaMinPages = 4096;
 constexpr int kDmaGrowRounds = 6;
 constexpr uint32_t kTxTb0Size = 20;
+/* Firmware SCD window is IWM_FRAME_LIMIT (64) for a Block Ack queue; frames
+ * in excess wait in _agg.pending so nothing is ever dropped while negotiating. */
+constexpr unsigned kAggQueueCap = IWM_FRAME_LIMIT;
+constexpr size_t kAggPendingCap = 256;
+constexpr uint64_t kAggStallTimeoutUS = 3000000;
+constexpr uint64_t kAggIdleEndUS = awdl::kBaTxIdleEndUS;
+constexpr uint64_t kAggStatusIntervalUS = 5000000;
 
 std::string hex32(uint32_t v) {
   char buf[16];
@@ -525,6 +533,7 @@ bool Iwm7000Device::alloc_rings(std::string &error) {
   need.push_back(pages_of(IWM_TX_RING_COUNT * sizeof(iwm_tfd)));
   need.push_back(pages_of(IWM_TX_RING_COUNT * sizeof(iwm_tfd)));
   need.push_back(pages_of(IWM_RX_QUEUE_SIZE * sizeof(uint32_t)));         /* 1 page: legacy RX descs */
+  need.push_back(pages_of(IWM_TX_RING_COUNT * sizeof(iwm_tfd)));          /* 8 pages: agg TFD ring */
 
   if (_fw.paging_mem_size > 0) {
     const uint32_t npages = _fw.paging_mem_size / IWM_FW_PAGING_SIZE;
@@ -571,6 +580,12 @@ bool Iwm7000Device::alloc_rings(std::string &error) {
       !alloc_tx_ring(_monq, _monqid, true)) {
     error = "failed to allocate TX rings";
     return false;
+  }
+  _agg.available = alloc_tx_ring(_aggq, _aggqid, true);
+  if (!_agg.available) {
+    _log("aggregate: no DMA memory for the A-MPDU ring; staying on the single-frame path");
+    std::memset(&_aggq, 0, sizeof(_aggq));
+    _aggq.qid = _aggqid;
   }
 
   if (_num_paging_blk > 0) {
@@ -853,6 +868,10 @@ int Iwm7000Device::send_cmd_status(uint32_t cmd_id, const void *data, size_t len
 int Iwm7000Device::poll(const RxFn &on_rx) { return poll_once(&on_rx); }
 
 int Iwm7000Device::poll_once(const RxFn *on_rx) {
+  RxFn wrap_rx = [&](const Iwm7000RxFrame &f) {
+    observe_rx_frame(f);
+    if (on_rx && *on_rx) (*on_rx)(f);
+  };
   const uint32_t r1 = rd(IWM_CSR_INT);
   if (r1 == 0xFFFFFFFFu || (r1 & 0xFFFFFFF0u) == 0xA5A5A5A0u) {
     _log("ERR: card returned " + hex32(r1) + " on CSR_INT (" + reg_snapshot() + ")");
@@ -887,7 +906,7 @@ int Iwm7000Device::poll_once(const RxFn *on_rx) {
                       (IWM_RX_QUEUE_SIZE - 1);
   int processed = 0;
   while (_rx_cur != hw) {
-    handle_rx_slot(_rx_cur, on_rx);
+    handle_rx_slot(_rx_cur, &wrap_rx);
     _rx_cur = (_rx_cur + 1) & (IWM_RX_QUEUE_SIZE - 1);
     processed++;
   }
@@ -899,6 +918,9 @@ int Iwm7000Device::poll_once(const RxFn *on_rx) {
       wr(IWM_FH_RSCSR_CHNL0_WPTR, w);
     }
   }
+  /* Aggregation negotiation/setup never runs inside an RX slot handler:
+   * send_cmd() waits on poll_once() itself. */
+  agg_tick(now_us());
   return processed;
 }
 
@@ -963,6 +985,8 @@ void Iwm7000Device::handle_rx_slot(unsigned slot, const RxFn *on_rx) {
       }
     } else if (code == IWM_REPLY_RX_MPDU_CMD) {
       handle_rx_mpdu(pay, pay_len, on_rx);
+    } else if (code == IWM_BA_NOTIF) {
+      handle_ba_notif(pay, pay_len);
     } else if (code == IWM_CALIB_RES_NOTIF_PHY_DB) {
       if (pay_len >= 4) {
         store_phy_db(reinterpret_cast<const iwm_calib_res_notif_phy_db *>(pay), pay_len);
@@ -1023,6 +1047,31 @@ void Iwm7000Device::handle_rx_mpdu(const uint8_t *payload, size_t payload_len, c
 }
 
 void Iwm7000Device::handle_tx_resp(const uint8_t *pay, size_t pay_len, uint8_t idx, uint8_t qid) {
+  if (qid == _aggqid) {
+    /* ForbiddenItlwm iwm_rx_tx_cmd: on an aggregation queue with frame_count
+     * > 1 this is the A-MPDU's aggregate TX response; BA_NOTIF owns reclaim,
+     * so only account for the batch here. A lone frame (frame_count == 1) has
+     * no BA batch, so reclaim just that TFD slot when it is at our tail. */
+    if (pay_len >= 40 && pay[0] > 1) {
+      uint32_t init_rate = 0;
+      std::memcpy(&init_rate, pay + 4, 4);
+      _agg_stats.agg_resps++;
+      if (init_rate != 0) _last_tx_rate = le32toh(init_rate);
+      _agg.last_agg_us = now_us();
+    } else if (pay_len >= 40 && pay[0] == 1 && _agg.enabled && _aggq.queued > 0 &&
+               idx == _aggq.tail) {
+      reset_sched(_aggqid, _aggq.tail, IWM_AGG_STA_ID);
+      _aggq.tail = static_cast<uint16_t>((_aggq.tail + 1u) % IWM_TX_RING_COUNT);
+      _aggq.queued--;
+      uint16_t tx_status = 0;
+      std::memcpy(&tx_status, pay + 36, 2);
+      const uint8_t st_code = static_cast<uint8_t>(le16toh(tx_status) & 0xFFu);
+      if (st_code == 0x01 || st_code == 0x02) _tx_acked_count++;
+      else _tx_failed_count++;
+      drain_agg_pending();
+    }
+    return;
+  }
   if (qid != _monqid) return;
   uint8_t frame_count = 1;
   uint32_t init_rate = 0;
@@ -1073,6 +1122,55 @@ void Iwm7000Device::handle_tx_resp(const uint8_t *pay, size_t pay_len, uint8_t i
   }
 }
 
+/* REPLY_BA_NOTIF (0xC5): firmware received a Block Ack for the A-MPDU queue.
+ * scd_ssn is the first sequence number still in the firmware's BA window, so
+ * every TFD slot from our tail up to (not including) scd_ssn is done. */
+void Iwm7000Device::handle_ba_notif(const uint8_t *pay, size_t pay_len) {
+  if (!_agg.enabled || pay_len < sizeof(iwm_ba_notif)) return;
+  const auto *n = reinterpret_cast<const iwm_ba_notif *>(pay);
+  if (le16toh(n->scd_flow) != _aggqid || n->sta_id != IWM_AGG_STA_ID || n->tid != _agg.tid) return;
+
+  const uint16_t target = IWM_AGG_SSN_TO_TXQ_IDX(le16toh(n->scd_ssn) & 0x0FFFu);
+  const uint16_t advance = static_cast<uint16_t>((target - _aggq.tail) & (IWM_TX_RING_COUNT - 1u));
+  const uint16_t reclaim = std::min<uint16_t>(advance, _aggq.queued);
+  for (uint16_t k = 0; k < reclaim; k++) {
+    const uint16_t slot = _aggq.tail;
+    reset_sched(_aggqid, slot, IWM_AGG_STA_ID);
+    _aggq.tail = static_cast<uint16_t>((slot + 1u) % IWM_TX_RING_COUNT);
+    _aggq.queued--;
+  }
+  if (advance > reclaim) {
+    /* Firmware window skipped past our shadow (e.g. a retransmit timed out);
+     * resynchronise rather than leaving stale entries stuck in the ring. */
+    while (_aggq.queued > 0) {
+      reset_sched(_aggqid, _aggq.tail, IWM_AGG_STA_ID);
+      _aggq.tail = static_cast<uint16_t>((_aggq.tail + 1u) % IWM_TX_RING_COUNT);
+      _aggq.queued--;
+    }
+    _aggq.tail = target;
+  }
+
+  const uint8_t txed = n->txed;
+  const uint8_t done = n->txed_2_done;
+  _agg_stats.notifs++;
+  _agg_stats.txed += txed;
+  _agg_stats.acked += done;
+  _agg_stats.peak_frames = std::max<uint64_t>(_agg_stats.peak_frames, txed);
+  _tx_acked_count += done;
+  if (txed > done) _tx_failed_count += static_cast<uint32_t>(txed - done);
+
+  const uint64_t now = now_us();
+  _agg.last_notif_us = now;
+  _agg.last_agg_us = now;
+  if (_opt.verbose && _agg_stats.notifs <= 6) {
+    _log("  [ba-notif #" + std::to_string(_agg_stats.notifs) + "] qid=" + std::to_string(_aggqid) +
+         " tid=" + std::to_string(n->tid) + " ssn=" + std::to_string(le16toh(n->scd_ssn) & 0x0FFFu) +
+         " txed=" + std::to_string(txed) + " done=" + std::to_string(done) +
+         " reclaimed=" + std::to_string(reclaim) + " queued=" + std::to_string(_aggq.queued));
+  }
+  drain_agg_pending();
+}
+
 /* ---- TX Scheduler Queue Setup ---- */
 
 bool Iwm7000Device::enable_ac_txq(uint8_t qid, uint8_t fifo) {
@@ -1100,15 +1198,31 @@ bool Iwm7000Device::enable_ac_txq(uint8_t qid, uint8_t fifo) {
 
 bool Iwm7000Device::enable_txq(uint8_t sta_id, uint8_t qid, uint8_t fifo, uint16_t ssn,
                                uint8_t tid, uint8_t agg) {
-  /* 7000 legacy-RX SCD write-pointer bug workaround (OpenBSD iwm_enable_txq). */
-  TxRing *ring = (qid == _auxqid) ? &_auxq : (qid == _monqid) ? &_monq : &_cmdq;
-  if (!((ssn - ring->cur) & 0x3Fu) && ssn != ring->cur) ssn = static_cast<uint16_t>((ssn + 1) & 0xFFFu);
+  /* 7000 legacy-RX SCD write-pointer bug workaround (OpenBSD iwm_enable_txq).
+   * For the A-MPDU queue the TFD ring index MUST equal the 802.11 sequence
+   * number (mod 256), so ring->cur is aligned to ssn and the workaround must
+   * not bump ssn (that would skip a frame and desynchronise the BA window). */
+  TxRing *ring = (qid == _auxqid) ? &_auxq : (qid == _monqid) ? &_monq
+                 : (qid == _aggqid) ? &_aggq : &_cmdq;
+  if (agg != 0) {
+    ring->cur = IWM_AGG_SSN_TO_TXQ_IDX(ssn);
+    ring->tail = ring->cur;
+    ring->queued = 0;
+  } else if (!((ssn - ring->cur) & 0x3Fu) && ssn != ring->cur) {
+    ssn = static_cast<uint16_t>((ssn + 1) & 0xFFFu);
+  }
 
   const uint16_t idx = ssn & 0xFFu;
   ring->cur = idx;
   ring->tail = idx;
   ring->queued = 0;
   wr(IWM_HBUS_TARG_WRPTR, (uint32_t(qid) << 8) | idx);
+
+  if (agg != 0 && nic_lock()) {
+    /* ForbiddenItlwm iwm_enable_txq: SCD RDPTR is the 12-bit BA start SSN. */
+    write_prph(IWM_SCD_QUEUE_RDPTR(qid), ssn);
+    nic_unlock();
+  }
 
   iwm_scd_txq_cfg_cmd cmd{};
   cmd.scd_queue = qid;
@@ -1699,6 +1813,7 @@ bool Iwm7000Device::set_channel(uint8_t channel, unsigned width_mhz) {
   }
   const uint8_t old_ch = _channel;
   const unsigned old_w = _width_mhz;
+  if (_agg.enabled) agg_disable(true);
   _channel = channel;
   _width_mhz = width_mhz;
   if (!send_phy_ctxt(0, channel, width_mhz, IWM_FW_CTXT_ACTION_MODIFY)) {
@@ -1712,6 +1827,7 @@ bool Iwm7000Device::set_channel(uint8_t channel, unsigned width_mhz) {
 
 bool Iwm7000Device::set_mac_address(const uint8_t mac[6]) {
   if (std::memcmp(_mon_mac.data(), mac, 6) == 0) return true;
+  if (_agg.enabled) agg_disable(true);
   std::memcpy(_mon_mac.data(), mac, 6);
   return send_mac_ctxt(IWM_FW_CTXT_ACTION_MODIFY, mac);
 }
@@ -1759,31 +1875,50 @@ void Iwm7000Device::dump_tx_debug() {
        " STTS=" + hex32(stts) + " TSSR=" + hex32(tssr) + "; " + reg_snapshot());
 }
 
-bool Iwm7000Device::transmit_frame(const uint8_t *frame, size_t len, bool expect_ack,
-                                   uint32_t rate_n_flags) {
+/* Shared TFD/TX_CMD submission for the monitor injection queue and the
+ * firmware A-MPDU aggregation queue. With agg=true the frame is converted to
+ * QoS Data on `tid` and stamped with `agg_seq`, so the TFD ring index equals
+ * the 802.11 sequence number (IWM_AGG_SSN_TO_TXQ_IDX) as 7000 SCD requires. */
+bool Iwm7000Device::transmit_on(TxRing &ring, uint8_t sta_id, uint8_t tid, const uint8_t *frame,
+                                size_t len, bool expect_ack, uint32_t rate_n_flags,
+                                bool agg, uint16_t agg_seq) {
   if (!healthy() || !frame || len < 24 || len > 3500) return false;
-  if (_monq.queued >= IWM_TX_RING_COUNT - 2) return false;
+  if (ring.queued >= (agg ? kAggQueueCap : IWM_TX_RING_COUNT - 2)) return false;
 
-  const size_t hdrlen = ieee80211_hdrlen(frame, len);
-  if (hdrlen < 24 || hdrlen > len) return false;
-  const size_t body_len = len - hdrlen;
+  std::vector<uint8_t> qos;
+  const uint8_t *f = frame;
+  size_t n = len;
+  if (agg) {
+    if (ring.cur != IWM_AGG_SSN_TO_TXQ_IDX(agg_seq)) {
+      _log("ERR: aggregate ring index drift (cur=" + std::to_string(ring.cur) +
+           ", seq=" + std::to_string(agg_seq) + "); refusing frame");
+      return false;
+    }
+    if (!awdl::build_qos_data(frame, len, tid, agg_seq, qos)) return false;
+    f = qos.data();
+    n = qos.size();
+  }
 
-  const uint16_t idx = _monq.cur;
-  DmaBuf cmd_buf = _monq.cmd_buf[idx];
-  DmaBuf pay_buf = _monq.tx_payload[idx];
+  const size_t hdrlen = ieee80211_hdrlen(f, n);
+  if (hdrlen < 24 || hdrlen > n) return false;
+  const size_t body_len = n - hdrlen;
+
+  const uint16_t idx = agg ? IWM_AGG_SSN_TO_TXQ_IDX(agg_seq) : ring.cur;
+  DmaBuf cmd_buf = ring.cmd_buf[idx];
+  DmaBuf pay_buf = ring.tx_payload[idx];
   auto *devcmd = reinterpret_cast<iwm_device_cmd *>(cmd_buf.va);
   std::memset(devcmd, 0, sizeof(iwm_cmd_header) + sizeof(iwm_tx_cmd) + hdrlen + 4);
 
   devcmd->hdr.code = IWM_TX_CMD;
   devcmd->hdr.flags = 0;
   devcmd->hdr.idx = static_cast<uint8_t>(idx);
-  devcmd->hdr.qid = _monq.qid;
+  devcmd->hdr.qid = ring.qid;
 
-  const bool is_data = (frame[0] & 0x0Cu) == 0x08u;
+  const bool is_data = (f[0] & 0x0Cu) == 0x08u;
   auto *tx = reinterpret_cast<iwm_tx_cmd *>(devcmd->data);
-  tx->len = htole16(static_cast<uint16_t>(len));
-  tx->sta_id = IWM_MONITOR_STA_ID;
-  tx->tid_tspec = IWM_MAX_TID_COUNT;
+  tx->len = htole16(static_cast<uint16_t>(n));
+  tx->sta_id = sta_id;
+  tx->tid_tspec = agg ? tid : IWM_MAX_TID_COUNT;
   tx->life_time = htole32(IWM_TX_CMD_LIFE_TIME_PROBE_RESP);
   tx->rts_retry_limit = 7;
   tx->data_retry_limit = expect_ack ? (is_data ? 10u : 3u) : 0u;
@@ -1808,10 +1943,10 @@ bool Iwm7000Device::transmit_frame(const uint8_t *frame, size_t len, bool expect
   }
   tx->tx_flags = htole32(flags);
 
-  std::memcpy(devcmd->data + sizeof(iwm_tx_cmd), frame, hdrlen);
-  if (body_len > 0) std::memcpy(pay_buf.va, frame + hdrlen, body_len);
+  std::memcpy(devcmd->data + sizeof(iwm_tx_cmd), f, hdrlen);
+  if (body_len > 0) std::memcpy(pay_buf.va, f + hdrlen, body_len);
 
-  auto *descs = reinterpret_cast<iwm_tfd *>(_monq.desc.va);
+  auto *descs = reinterpret_cast<iwm_tfd *>(ring.desc.va);
   iwm_tfd &d = descs[idx];
   std::memset(&d, 0, sizeof(d));
   d.tbs[0].lo = htole32(static_cast<uint32_t>(cmd_buf.pa & 0xFFFFFFFFu));
@@ -1831,11 +1966,468 @@ bool Iwm7000Device::transmit_frame(const uint8_t *frame, size_t len, bool expect
   }
   MemoryBarrier();
 
-  update_sched(_monq.qid, idx, IWM_MONITOR_STA_ID, static_cast<uint16_t>(len));
-  _monq.cur = static_cast<uint16_t>((_monq.cur + 1) % IWM_TX_RING_COUNT);
-  _monq.queued++;
-  wr(IWM_HBUS_TARG_WRPTR, (uint32_t(_monq.qid) << 8) | _monq.cur);
+  update_sched(ring.qid, idx, sta_id, static_cast<uint16_t>(n));
+  ring.cur = agg ? IWM_AGG_SSN_TO_TXQ_IDX(static_cast<uint16_t>(agg_seq + 1u))
+                 : static_cast<uint16_t>((ring.cur + 1) % IWM_TX_RING_COUNT);
+  ring.queued++;
+  wr(IWM_HBUS_TARG_WRPTR, (uint32_t(ring.qid) << 8) | ring.cur);
   return true;
+}
+
+bool Iwm7000Device::transmit_frame(const uint8_t *frame, size_t len, bool expect_ack,
+                                   uint32_t rate_n_flags) {
+  if (!healthy() || !frame || len < 24 || len > 3500) return false;
+  const uint64_t now = now_us();
+  observe_tx_frame(frame, len, expect_ack);
+
+  /* Under an agreed TX Block Ack session, steer plain unicast data frames to
+   * the peer into the 7000 firmware A-MPDU queue. The firmware chains them
+   * into A-MPDUs and answers each burst with REPLY_BA_NOTIF (0xC5). Anything
+   * outside this exact pattern (management, multicast, other peers, full
+   * queue) stays on the proven monitor single-frame path. */
+  if (_agg.enabled && _agg.step == AggState::Step::Agreed &&
+      expect_ack && frame[0] == 0x08u && (frame[1] & 0x01u) == 0 &&
+      std::memcmp(frame + 4, _agg.peer.data(), 6) == 0) {
+    if (_agg.pending.empty() && _aggq.queued < kAggQueueCap &&
+        transmit_on(_aggq, IWM_AGG_STA_ID, _agg.tid, frame, len,
+                    true, rate_n_flags, true, _agg.next_seq)) {
+      _agg.next_seq = static_cast<uint16_t>((_agg.next_seq + 1u) & 0x0FFFu);
+      _agg_stats.frames++;
+      _agg.last_agg_us = now;
+      return true;
+    }
+    if (_agg.pending.size() < kAggPendingCap) {
+      _agg.pending.push_back({std::vector<uint8_t>(frame, frame + len), rate_n_flags});
+      _agg_stats.waiting = static_cast<uint16_t>(_agg.pending.size());
+      return true;
+    }
+    _log("aggregate: pending FIFO full; sending a single frame on the monitor queue");
+  }
+
+  return transmit_on(_monq, IWM_MONITOR_STA_ID, IWM_MAX_TID_COUNT,
+                     frame, len, expect_ack, rate_n_flags);
+}
+
+/* ---- Block Ack / A-MPDU aggregation (7000 DQA firmware offload) ---- */
+
+static constexpr uint8_t kAwdlBssid[6] = {0x00, 0x25, 0x00, 0xff, 0x94, 0x73};
+
+bool Iwm7000Device::inject_mgmt(const uint8_t *frame, size_t len) {
+  if (!healthy() || !frame || len < 24) return false;
+  const uint32_t ant = (valid_tx_ant() & 1) ? IWM_RATE_MCS_ANT_A_MSK : IWM_RATE_MCS_ANT_B_MSK;
+  const uint32_t mgmt_rate = (_channel > 14) ? (0x0Du | ant) : (0x0Au | IWM_RATE_MCS_CCK_MSK | ant);
+  return transmit_on(_monq, IWM_MONITOR_STA_ID, IWM_MAX_TID_COUNT,
+                     frame, len, true, mgmt_rate);
+}
+
+/* ADD_STA + SCD_QUEUE_CFG for the TID-0 A-MPDU queue. Mirrors
+ * ForbiddenItlwm iwm_ba_task + iwm_sta_tx_agg + iwm_enable_txq:
+ * SCD_QUEUE_CFG (aggregate=1) must be issued before ADD_STA references qid. */
+bool Iwm7000Device::agg_enable(const uint8_t peer[6], uint16_t ssn,
+                               uint16_t window, uint8_t tid) {
+  if (!_agg.available || !_fw.has_capa(IWM_UCODE_TLV_CAPA_DQA_SUPPORT) || tid >= IWM_MAX_TID_COUNT) {
+    _log("aggregate: firmware has no DQA capability or no A-MPDU ring");
+    return false;
+  }
+  /* send_cmd() waits through poll_once(), which must not re-enter agg_tick. */
+  const bool prev_guard = _agg.in_tick;
+  _agg.in_tick = true;
+  const auto finish = [&](bool ok) {
+    _agg.in_tick = prev_guard;
+    return ok;
+  };
+  const uint8_t fifo = (tid == 0 || tid == 3) ? IWM_TX_FIFO_BE
+                       : (tid == 1 || tid == 2) ? IWM_TX_FIFO_VI : IWM_TX_FIFO_VO;
+  if (!enable_txq(IWM_AGG_STA_ID, _aggqid, fifo, ssn, tid, 1)) {
+    _log("aggregate: SCD_QUEUE_CFG(aggregate=1) refused");
+    return finish(false);
+  }
+
+  iwm_add_sta_cmd_v7 cmd{};
+  cmd.add_modify = _agg.sta_added ? 1 : 0;
+  cmd.sta_id = IWM_AGG_STA_ID;
+  cmd.mac_id_n_color = htole32(IWM_FW_CMD_ID_AND_COLOR(0, 0));
+  std::memcpy(cmd.addr, peer, 6);
+  cmd.tfd_queue_msk = htole32(1u << _aggqid);
+  cmd.tid_disable_tx = htole16(static_cast<uint16_t>(~(1u << tid)));
+  const uint8_t tx_ant = valid_tx_ant();
+  const bool mimo2 = (tx_ant & (tx_ant - 1u)) != 0;
+  const uint32_t fat = (_width_mhz >= 80 && _channel > 14) ? IWM_STA_FLG_FAT_EN_80MHZ
+                       : (_width_mhz >= 40)                ? IWM_STA_FLG_FAT_EN_40MHZ
+                                                           : IWM_STA_FLG_FAT_EN_20MHZ;
+  cmd.station_flags = htole32(fat | (mimo2 ? IWM_STA_FLG_MIMO_EN_MIMO2 : IWM_STA_FLG_MIMO_EN_SISO) |
+                              IWM_STA_FLG_MAX_AGG_SIZE_64K | IWM_STA_FLG_AGG_MPDU_DENS_8US);
+  cmd.station_flags_msk = htole32(IWM_STA_FLG_FAT_EN_MSK | IWM_STA_FLG_MIMO_EN_MSK |
+                                  IWM_STA_FLG_MAX_AGG_SIZE_MSK | IWM_STA_FLG_AGG_MPDU_DENS_MSK);
+  if (_agg.sta_added) {
+    cmd.modify_mask = IWM_STA_MODIFY_QUEUES | IWM_STA_MODIFY_TID_DISABLE_TX;
+  }
+  uint32_t st = 0;
+  int err = send_cmd_status(IWM_ADD_STA, &cmd, sizeof(cmd), &st);
+  if (err || (st & IWM_ADD_STA_STATUS_MASK) != IWM_ADD_STA_SUCCESS) {
+    if (_agg.sta_added) {
+      /* The station may have been dropped by a channel/MAC change; retry as
+       * a fresh station before giving up on aggregation. */
+      _agg.sta_added = false;
+      cmd.add_modify = 0;
+      cmd.modify_mask = 0;
+      err = send_cmd_status(IWM_ADD_STA, &cmd, sizeof(cmd), &st);
+    }
+  }
+  if (err || (st & IWM_ADD_STA_STATUS_MASK) != IWM_ADD_STA_SUCCESS) {
+    _log("ERR: ADD_STA(aggregate) err=" + std::to_string(err) + " status=" + hex32(st));
+    return finish(false);
+  }
+
+  _agg.sta_added = true;
+  _agg.enabled = true;
+  _agg.tid = tid;
+  _agg.window = (window == 0 || window > kAggQueueCap) ? kAggQueueCap : window;
+  _agg.next_seq = ssn;
+  _aggq.cur = _aggq.tail = IWM_AGG_SSN_TO_TXQ_IDX(ssn);
+  _aggq.queued = 0;
+  const uint64_t now = now_us();
+  _agg.last_notif_us = now;
+  _agg.frames_at_agree = _agg_stats.frames;
+  _agg.notifs_at_agree = _agg_stats.notifs;
+  _agg.singles_at_agree = _tx_resp_count;
+  _log("aggregate: queue ready (qid=" + std::to_string(_aggqid) +
+       ", sta=" + std::to_string(IWM_AGG_STA_ID) + ", tid=" + std::to_string(tid) +
+       ", ssn=" + std::to_string(ssn) + ", window=" + std::to_string(_agg.window) + ")");
+  return finish(true);
+}
+
+void Iwm7000Device::agg_drop_pending() {
+  const size_t dropped = _agg.pending.size();
+  _agg.pending.clear();
+  _agg_stats.waiting = 0;
+  if (dropped) _log("aggregate: dropped " + std::to_string(dropped) + " held frames on session stop");
+}
+
+bool Iwm7000Device::agg_disable(bool send_delba) {
+  const bool prev_guard = _agg.in_tick;
+  _agg.in_tick = true;
+  if (!_agg.enabled) {
+    _agg.pending.clear();
+    _agg_stats.waiting = 0;
+    _agg.in_tick = prev_guard;
+    return true;
+  }
+  uint8_t delba[awdl::kDelbaLength]{};
+  bool do_delba = false;
+  if (send_delba && _agg.step == AggState::Step::Agreed) {
+    awdl::build_delba(delba, _agg.peer.data(), _mon_mac.data(), kAwdlBssid,
+                      _agg.tid, true, ++_agg.mgmt_seq);
+    do_delba = true;
+  }
+  /* Stop accepting BA notifications and drain_agg_pending before any command
+   * wait re-enters poll_once(). */
+  _agg.enabled = false;
+
+  iwm_scd_txq_cfg_cmd cfg{};
+  cfg.scd_queue = _aggqid;
+  cfg.enable = IWM_SCD_CFG_DISABLE_QUEUE;
+  cfg.sta_id = IWM_AGG_STA_ID;
+  cfg.tid = _agg.tid;
+  const int err = send_cmd(IWM_SCD_QUEUE_CFG, &cfg, sizeof(cfg), false);
+  if (err) _log("WARN: aggregate: SCD_QUEUE_CFG(disable) failed (" + std::to_string(err) + ")");
+
+  if (_agg.sta_added) {
+    iwm_add_sta_cmd_v7 cmd{};
+    cmd.add_modify = 1;
+    cmd.sta_id = IWM_AGG_STA_ID;
+    cmd.mac_id_n_color = htole32(IWM_FW_CMD_ID_AND_COLOR(0, 0));
+    cmd.tid_disable_tx = htole16(0xFFFFu);
+    cmd.tfd_queue_msk = 0;
+    cmd.modify_mask = IWM_STA_MODIFY_QUEUES | IWM_STA_MODIFY_TID_DISABLE_TX;
+    uint32_t st = 0;
+    send_cmd_status(IWM_ADD_STA, &cmd, sizeof(cmd), &st);
+  }
+
+  _agg.step = AggState::Step::Off;
+  _aggq.queued = 0;
+  _aggq.tail = _aggq.cur;
+  /* Start the next BA agreement 64 sequence numbers later so a quick
+   * re-negotiation never reuses frames still held at the peer. */
+  _agg.next_seq = static_cast<uint16_t>((_agg.next_seq + 64u) & 0x0FFFu);
+  agg_drop_pending();
+  _agg.in_tick = prev_guard;
+  if (do_delba) inject_mgmt(delba, sizeof(delba));
+  return err == 0;
+}
+
+void Iwm7000Device::drain_agg_pending() {
+  while (_agg.enabled && _agg.step == AggState::Step::Agreed &&
+         _aggq.queued < kAggQueueCap && !_agg.pending.empty()) {
+    const PendingAgg &p = _agg.pending.front();
+    if (p.frame.size() < 24 ||
+        !transmit_on(_aggq, IWM_AGG_STA_ID, _agg.tid, p.frame.data(), p.frame.size(),
+                     true, p.rate_n_flags, true, _agg.next_seq)) {
+      break;
+    }
+    _agg.next_seq = static_cast<uint16_t>((_agg.next_seq + 1u) & 0x0FFFu);
+    _agg_stats.frames++;
+    _agg.last_agg_us = now_us();
+    _agg.pending.pop_front();
+  }
+  _agg_stats.waiting = static_cast<uint16_t>(_agg.pending.size());
+}
+
+/* Watch ADDBA action frames and bulk data to drive negotiation without any
+ * changes to radio_main.cpp: awdld sends raw 802.11 frames through the device. */
+void Iwm7000Device::observe_tx_frame(const uint8_t *frame, size_t len, bool expect_ack) {
+  if (!frame || len < 24) return;
+  const uint64_t now = now_us();
+
+  if (len >= 28 && frame[0] == 0xd0 && frame[24] == 3 &&
+      std::memcmp(frame + 10, _mon_mac.data(), 6) == 0) {
+    if (frame[25] == 0 && len >= 33) { /* our ADDBA Request */
+      const uint16_t params = static_cast<uint16_t>(frame[27] | (frame[28] << 8));
+      const uint16_t seqctl = static_cast<uint16_t>(frame[31] | (frame[32] << 8));
+      const unsigned tid = (params >> 2) & 15u;
+      const unsigned asked = params >> 6;
+      if (tid < IWM_MAX_TID_COUNT) {
+        std::memcpy(_agg.peer.data(), frame + 4, 6);
+        _agg.tid = static_cast<uint8_t>(tid);
+        _agg.token = frame[26];
+        _agg.ssn = seqctl >> 4;
+        _agg.window = static_cast<uint16_t>((!asked || asked > awdl::kBaWindowMax)
+                                                ? awdl::kBaWindowMax : asked);
+        _agg.step = AggState::Step::Asking;
+        _agg.ask_started_us = now;
+        _agg.answered = _agg.refused = _agg.delba = false;
+        _agg.last_peer_us = now;
+      }
+      return;
+    }
+    if (frame[25] == 2) { /* our DELBA */
+      _agg.disable_pending = true;
+      _agg.send_delba_on_disable = false;
+      return;
+    }
+  }
+
+  if ((frame[0] & 0x0Cu) == 0x08u && (frame[1] & 0x01u) == 0 && len >= 1200 && expect_ack) {
+    if (!_agg.have_dest || std::memcmp(frame + 4, _agg.dest.data(), 6) != 0) {
+      std::memcpy(_agg.dest.data(), frame + 4, 6);
+      _agg.have_dest = true;
+      _agg.dest_frames = 0;
+      _agg.last_us = 0;
+      _agg.last_frames = 0;
+      _agg.quiet_checks = 0;
+      _agg.bulk = false;
+    }
+    _agg.dest_frames++;
+    _agg.last_peer_us = now;
+  } else if (_agg.step == AggState::Step::Agreed && (frame[0] & 0x0Cu) == 0x08u &&
+             std::memcmp(frame + 4, _agg.peer.data(), 6) == 0) {
+    _agg.last_peer_us = now;
+  }
+}
+
+void Iwm7000Device::observe_rx_frame(const Iwm7000RxFrame &f) {
+  if (!f.data || f.len < 24) return;
+  if (_has_phy_info && (le16toh(_last_phy.phy_flags) & IWM_RX_RES_PHY_FLAGS_AGG)) {
+    _agg_stats.rx_ampdu_frames++;
+  }
+  if (f.data[0] != 0xd0 || f.len < 28 || std::memcmp(f.data + 4, _mon_mac.data(), 6) != 0 ||
+      f.data[24] != 3) {
+    return;
+  }
+  if (f.data[25] == 1 && f.len >= 33) { /* ADDBA Response to our request */
+    awdl::AddbaAnswer ans{};
+    if (awdl::parse_addba_answer(f.data, f.len, _mon_mac.data(), &ans) &&
+        _agg.step == AggState::Step::Asking && ans.token == _agg.token &&
+        ans.tid == _agg.tid && std::memcmp(f.data + 10, _agg.peer.data(), 6) == 0) {
+      if (ans.status == 0 && ans.immediate) {
+        _agg.peer_window = (ans.window == 0 || ans.window > awdl::kBaWindowMax)
+                               ? awdl::kBaWindowMax : ans.window;
+        _agg.answered = true;
+      } else {
+        _agg.refused = true;
+      }
+    }
+  } else if (f.data[25] == 0 && f.len >= 33) { /* peer asks us to receive its A-MPDUs */
+    awdl::AddbaRequest req{};
+    if (awdl::parse_addba_request(f.data, f.len, _mon_mac.data(), &req) && req.immediate) {
+      /* 7000 monitor-mode legacy FH RX has no hardware BA responder; a
+       * status-37 answer keeps the peer on single frames instead of stalling
+       * on unanswered ADDBA retries. Its A-MPDU MPDUs, if any, still arrive
+       * one-by-one and are forwarded unchanged. */
+      uint8_t answer[awdl::kAddbaResponseLength]{};
+      awdl::build_addba_response(answer, req, _mon_mac.data(), ++_agg.mgmt_seq,
+                                 false, awdl::kAddbaDeclined);
+      inject_mgmt(answer, sizeof(answer));
+      _agg_stats.rx_declined++;
+      if (_agg_stats.rx_declined <= 3) {
+        _log("aggregate: declined peer RX Block Ack (status 37; no monitor BA responder)");
+      }
+    }
+  } else if (f.data[25] == 2) { /* DELBA */
+    bool peer_was_sender = false;
+    uint8_t tid = 0;
+    if (awdl::parse_delba(f.data, f.len, _mon_mac.data(), &peer_was_sender, &tid) &&
+        !peer_was_sender && _agg.step == AggState::Step::Agreed && tid == _agg.tid &&
+        std::memcmp(f.data + 10, _agg.peer.data(), 6) == 0) {
+      _agg.delba = true;
+    }
+  }
+}
+
+void Iwm7000Device::log_agg_status(uint64_t now_usec) {
+  static const char *const kStep[] = {"idle", "asking", "agreed"};
+  const auto &s = _agg_stats;
+  char b[320];
+  std::snprintf(b, sizeof(b),
+                "aggregate: %s; queue %u, waiting %u; %llu frames, %llu Block Acks "
+                "(largest %u, %llu sent, %llu acked, %llu agg-resps); asks %u, agreed %u, "
+                "refused %u, DELBA %u, stalls %u; rx-ampdu %llu, rx-declined %u",
+                kStep[static_cast<unsigned>(_agg.step)], _aggq.queued, s.waiting,
+                static_cast<unsigned long long>(s.frames),
+                static_cast<unsigned long long>(s.notifs),
+                static_cast<unsigned>(s.peak_frames),
+                static_cast<unsigned long long>(s.txed),
+                static_cast<unsigned long long>(s.acked),
+                static_cast<unsigned long long>(s.agg_resps),
+                s.asks, s.agreements, s.refusals, s.delbas, s.stalls,
+                static_cast<unsigned long long>(s.rx_ampdu_frames), s.rx_declined);
+  _log(b);
+  _last_agg_status_us = now_usec;
+}
+
+/* Driven from poll_once() so no firmware command is ever sent from inside an
+ * RX slot handler (send_cmd's wait_for calls poll_once recursively). */
+void Iwm7000Device::agg_tick(uint64_t now) {
+  if (!_agg.available || _agg.in_tick) return;
+  _agg.in_tick = true;
+
+  if (_agg.setup_pending) {
+    _agg.setup_pending = false;
+    if (!_agg.enabled) agg_disable(false);
+  }
+  if (_agg.disable_pending) {
+    _agg.disable_pending = false;
+    agg_disable(_agg.send_delba_on_disable);
+    _agg.send_delba_on_disable = false;
+  }
+
+  awdl::BaTxBulk bulk{};
+  bulk.last_us = _agg.last_us;
+  bulk.last_frames = _agg.last_frames;
+  bulk.quiet_checks = _agg.quiet_checks;
+  bulk.bulk = _agg.bulk;
+  const bool was_bulk = bulk.bulk;
+  bulk.note(now, _agg.dest_frames, _agg.step == AggState::Step::Agreed);
+  _agg.last_us = bulk.last_us;
+  _agg.last_frames = bulk.last_frames;
+  _agg.quiet_checks = bulk.quiet_checks;
+  _agg.bulk = bulk.bulk;
+  if (was_bulk && !_agg.bulk && _agg.step != AggState::Step::Off) {
+    log_agg_status(now);
+  }
+
+  switch (_agg.step) {
+  case AggState::Step::Off:
+    if (_agg.bulk && _agg.have_dest && now >= _agg.retry_us) {
+      std::memcpy(_agg.peer.data(), _agg.dest.data(), 6);
+      _agg.ssn = _agg.next_seq;
+      _agg.token = static_cast<uint8_t>(_agg.token + 1u);
+      _agg.window = awdl::kBaWindowMax;
+      _agg.asks = 0;
+      _agg.ask_started_us = now;
+      _agg.last_ask_us = 0;
+      _agg.answered = _agg.refused = _agg.delba = false;
+      _agg.last_peer_us = now;
+      _agg.step = AggState::Step::Asking;
+      _agg.retry_us = 0;
+      _log("aggregate: bulk send to " + mac_str(_agg.peer.data()) + "; asking for Block Ack");
+    }
+    break;
+
+  case AggState::Step::Asking:
+    if (_agg.answered) {
+      _agg.answered = false;
+      if (agg_enable(_agg.peer.data(), _agg.ssn, _agg.peer_window, _agg.tid)) {
+        _agg.step = AggState::Step::Agreed;
+        _agg.agreed_us = now;
+        _agg_stats.agreements++;
+        _log("aggregate: the peer agreed (window " + std::to_string(_agg.window) +
+             "); sending A-MPDUs");
+      } else {
+        _agg.retry_us = now + 10000000ull;
+        agg_disable(false);
+        _log("aggregate: firmware refused aggregation; retrying in 10 s");
+      }
+    } else if (_agg.refused) {
+      _agg.refused = false;
+      _agg_stats.refusals++;
+      agg_disable(false);
+      _agg.retry_us = now + awdl::kBaTxFailBackoffUS;
+      _log("aggregate: the peer refused Block Ack; falling back to single-frame queue");
+    } else if (!_agg.bulk && now - _agg.last_peer_us > 15000000ull) {
+      agg_disable(false);
+      _log("aggregate: peer idle during ADDBA negotiation");
+    } else if (_agg.asks >= awdl::kBaTxAskMax ||
+               (_agg.ask_started_us && now - _agg.ask_started_us >= awdl::kBaTxAskTimeoutUS)) {
+      agg_disable(false);
+      _agg.retry_us = now + awdl::kBaTxFailBackoffUS;
+      _log("aggregate: no ADDBA answer after " + std::to_string(_agg.asks) +
+           " asks; falling back to single-frame queue");
+    } else if (!_agg.last_ask_us || now - _agg.last_ask_us >= awdl::kBaTxAskIntervalUS) {
+      uint8_t ask[awdl::kAddbaResponseLength];
+      awdl::build_addba_request(ask, _agg.peer.data(), _mon_mac.data(), kAwdlBssid,
+                                _agg.token, _agg.tid, _agg.window, _agg.ssn,
+                                ++_agg.mgmt_seq, false);
+      if (inject_mgmt(ask, sizeof(ask))) {
+        _agg.asks++;
+        _agg_stats.asks++;
+        _agg.last_ask_us = now;
+      }
+    }
+    break;
+
+  case AggState::Step::Agreed:
+    if (_agg.delba) {
+      _agg.delba = false;
+      _agg_stats.delbas++;
+      log_agg_status(now);
+      agg_disable(false);
+      _agg.ssn = _agg.next_seq;
+      _agg.token = static_cast<uint8_t>(_agg.token + 1u);
+      _agg.asks = 0;
+      _agg.ask_started_us = now;
+      _agg.last_ask_us = 0;
+      _agg.answered = _agg.refused = false;
+      _agg.last_peer_us = now;
+      _agg.step = AggState::Step::Asking;
+      _log("aggregate: the peer ended our Block Ack session; asking again");
+      break;
+    }
+    if (awdl::ba_tx_stalled_as_singles(_agg_stats.frames - _agg.frames_at_agree,
+                                       _agg_stats.notifs - _agg.notifs_at_agree,
+                                       _tx_resp_count - _agg.singles_at_agree) ||
+        (_aggq.queued >= kAggQueueCap && _agg.last_notif_us &&
+         now - _agg.last_notif_us > kAggStallTimeoutUS)) {
+      _agg.stalls++;
+      _agg_stats.stalls++;
+      log_agg_status(now);
+      agg_disable(true);
+      _agg.retry_us = awdl::ba_tx_retry_us(_agg.stalls, now);
+      _log("aggregate: no Block Acks; falling back to single frames, next attempt in " +
+           std::to_string((_agg.retry_us - now) / 1000000ull) + " s");
+      break;
+    }
+    if (awdl::ba_tx_session_idle(_agg.bulk, _agg.pending.size(), _aggq.queued,
+                                 _agg.last_agg_us, _agg.agreed_us, now, kAggIdleEndUS)) {
+      log_agg_status(now);
+      agg_disable(true);
+      _log("aggregate: bulk send ended; Block Ack session closed");
+    }
+    break;
+  }
+
+  if (now >= _last_agg_status_us + kAggStatusIntervalUS) log_agg_status(now);
+  _agg.in_tick = false;
 }
 
 bool Iwm7000Device::recover(std::string &error) {
@@ -1846,6 +2438,7 @@ bool Iwm7000Device::recover(std::string &error) {
 
 void Iwm7000Device::stop() {
   if (_started) {
+    if (_agg.enabled) agg_disable(false);
     _log("=== Stopping Intel 3168 cleanly ===");
     stop_device();
     _proxy.set_close_ops({});

@@ -2,8 +2,10 @@
 // Intel 7000-series (Wireless-AC 3168 / PCI 8086:24FB) user-mode radio engine.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <string>
 #include <vector>
@@ -63,6 +65,23 @@ public:
   uint16_t rx_closed_rb() const;
   void dump_tx_debug();
 
+  /* Block Ack / A-MPDU counters (also printed by the device as
+   * "aggregate: ..." lines every 5 s; see throughput.md). */
+  struct AggStats {
+    bool agreed = false;
+    uint16_t queued = 0, waiting = 0;
+    uint64_t frames = 0, notifs = 0, txed = 0, acked = 0, peak_frames = 0, agg_resps = 0;
+    uint32_t asks = 0, agreements = 0, refusals = 0, delbas = 0, stalls = 0, rx_declined = 0;
+    uint64_t rx_ampdu_frames = 0;
+  };
+  AggStats agg_stats() const {
+    AggStats s = _agg_stats;
+    s.agreed = _agg.step == AggState::Step::Agreed;
+    s.queued = _aggq.queued;
+    s.waiting = static_cast<uint16_t>(_agg.pending.size());
+    return s;
+  }
+
   /* Stage 5: poll legacy FH RX ring / interrupts, dispatch 802.11 frames. */
   int poll(const RxFn &on_rx);
 
@@ -85,6 +104,41 @@ private:
     std::array<DmaBuf, IWM_TX_RING_COUNT> cmd_buf{};
     std::array<DmaBuf, IWM_TX_RING_COUNT> tx_payload{};
     uint16_t cur = 0, tail = 0, queued = 0;
+  };
+
+  struct PendingAgg {
+    std::vector<uint8_t> frame;
+    uint32_t rate_n_flags = 0;
+  };
+
+  struct AggState {
+    enum class Step { Off, Asking, Agreed };
+    Step step = Step::Off;
+    bool available = false;        /* aggregation TX ring allocated */
+    bool sta_added = false;        /* ADD_STA for the peer station issued */
+    bool enabled = false;          /* SCD_QUEUE_CFG aggregate=1 active */
+    bool setup_pending = false;    /* deferred from poll_once RX callback */
+    bool disable_pending = false;  /* deferred from poll_once RX callback */
+    bool in_tick = false;          /* guard against send_cmd()->poll_once()->tick */
+    bool send_delba_on_disable = false;
+    uint8_t token = 0x5a;
+    uint8_t tid = 0;
+    uint16_t window = 64;
+    uint16_t ssn = 0, next_seq = 0;
+    std::array<uint8_t, 6> peer{};
+    std::array<uint8_t, 6> dest{};
+    bool have_dest = false;
+    uint32_t dest_frames = 0;
+    uint64_t last_us = 0;
+    uint32_t last_frames = 0, quiet_checks = 0;
+    bool bulk = false;             /* awdl::BaTxBulk rolling state */
+    uint64_t last_peer_us = 0, last_agg_us = 0, last_notif_us = 0;
+    uint64_t agreed_us = 0, ask_started_us = 0, last_ask_us = 0, retry_us = 0;
+    uint64_t frames_at_agree = 0, notifs_at_agree = 0, singles_at_agree = 0;
+    unsigned asks = 0, stalls = 0, mgmt_seq = 0;
+    uint16_t peer_window = 64;
+    bool answered = false, refused = false, delba = false;
+    std::deque<PendingAgg> pending;
   };
 
   struct PhyDbEntry {
@@ -156,6 +210,21 @@ private:
   void handle_rx_slot(unsigned slot, const RxFn *on_rx);
   void handle_rx_mpdu(const uint8_t *payload, size_t payload_len, const RxFn *on_rx);
   void handle_tx_resp(const uint8_t *pay, size_t pay_len, uint8_t idx, uint8_t qid);
+  void handle_ba_notif(const uint8_t *pay, size_t pay_len);
+
+  /* Block Ack / A-MPDU aggregation (TX firmware-native, RX ADDBA decline). */
+  bool transmit_on(TxRing &ring, uint8_t sta_id, uint8_t tid, const uint8_t *frame,
+                   size_t len, bool expect_ack, uint32_t rate_n_flags,
+                   bool agg = false, uint16_t agg_seq = 0);
+  bool agg_enable(const uint8_t peer[6], uint16_t ssn, uint16_t window, uint8_t tid);
+  bool agg_disable(bool send_delba);
+  void agg_drop_pending();
+  void drain_agg_pending();
+  void observe_tx_frame(const uint8_t *frame, size_t len, bool expect_ack);
+  void observe_rx_frame(const Iwm7000RxFrame &f);
+  void agg_tick(uint64_t now_us);
+  void log_agg_status(uint64_t now_us);
+  bool inject_mgmt(const uint8_t *frame, size_t len);
 
   bool enable_ac_txq(uint8_t qid, uint8_t fifo);
   bool enable_txq(uint8_t sta_id, uint8_t qid, uint8_t fifo, uint16_t ssn, uint8_t tid, uint8_t agg);
@@ -204,7 +273,8 @@ private:
   uint8_t _cmdqid = IWM_DQA_CMD_QUEUE;
   uint8_t _auxqid = IWM_DQA_AUX_QUEUE;
   uint8_t _monqid = IWM_DQA_INJECT_MONITOR_QUEUE;
-  TxRing _cmdq, _auxq, _monq;
+  uint8_t _aggqid = IWM_AGG_TX_QUEUE;
+  TxRing _cmdq, _auxq, _monq, _aggq;
 
   DmaBuf _kw_dma;
   DmaBuf _sched_dma;
@@ -256,4 +326,8 @@ private:
   unsigned _tx_status_bt_postpone = 0;
   unsigned _tx_status_life_expire = 0;
   unsigned _last_doorbell_written = 8;
+
+  AggState _agg;
+  AggStats _agg_stats;
+  uint64_t _last_agg_status_us = 0;
 };
