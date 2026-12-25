@@ -1498,8 +1498,24 @@ bool Iwm7000Device::send_thermal_backoff() {
 }
 
 bool Iwm7000Device::disable_beacon_filter() {
-  static constexpr uint8_t ths[20]{};
-  return send_cmd(IWM_REPLY_BEACON_FILTERING_CMD, ths, sizeof(ths), false) == 0;
+  // BEACON_FILTERING_CMD payload is struct iwl_beacon_filter_cmd (11 x u32 = 44 bytes).
+  // Real 3168-29 firmware ignored a 20-byte payload: host command 0xD2 timed out.
+  struct iwm_beacon_filter_cmd {
+    uint32_t bf_energy_delta;
+    uint32_t bf_roaming_energy_delta;
+    uint32_t bf_roaming_state;
+    uint32_t bf_temp_threshold;
+    uint32_t bf_temp_fast_filter;
+    uint32_t bf_temp_slow_filter;
+    uint32_t bf_enable_beacon_filter;
+    uint32_t bf_debug_flag;
+    uint32_t bf_escape_timer;
+    uint32_t ba_escape_timer;
+    uint32_t ba_enable_beacon_abort;
+  };
+  static_assert(sizeof(iwm_beacon_filter_cmd) == 44, "beacon filter cmd size");
+  iwm_beacon_filter_cmd cmd{};
+  return send_cmd(IWM_REPLY_BEACON_FILTERING_CMD, &cmd, sizeof(cmd), false) == 0;
 }
 
 void Iwm7000Device::dump_fw_error() {
