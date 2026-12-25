@@ -197,6 +197,12 @@ bool parse_tx_radiotap(std::span<const uint8_t> pkt, std::span<const uint8_t> &f
 /* 3168 is 1x1: never use 2SS MIMO rates. */
 uint32_t choose_iwm7000_rate(uint8_t ch, uint8_t active_width, uint8_t valid_ant,
                              bool is_data, bool is_unicast, const TxRadiotapInfo &info) {
+  /* iwm7000reg.h has VHT/LDPC/SGI/ANT masks but not these width/NSS constants;
+   * keep them local (hal_iwm/rs.h, iwmradio/src/iwmreg.h). VHT bits 5:4 hold
+   * (NSS - 1), so a 1x1 station like 3168 must leave them at 0. */
+  constexpr uint32_t kRateVhtMcsNssPos = 4;
+  constexpr uint32_t kRateMcsChanWidth40 = 1u << 11;
+  constexpr uint32_t kRateMcsChanWidth80 = 2u << 11;
   const uint32_t ant = (valid_ant & 1u) ? IWM_RATE_MCS_ANT_A_MSK : IWM_RATE_MCS_ANT_B_MSK;
   if (ch <= 14) {
     if (is_data && is_unicast) return 0x09u | ant; /* 24 Mbps OFDM */
@@ -204,11 +210,16 @@ uint32_t choose_iwm7000_rate(uint8_t ch, uint8_t active_width, uint8_t valid_ant
   }
   if (!is_data || !is_unicast) return 0x0Du | ant; /* AWDL PSF/MIF Action: 6 Mbps OFDM */
   (void)info;
-  /* 1x1 HT MCS 7 + SGI. HT (802.11n) has no 80 MHz width: HT with CHAN_WIDTH=80
-   * (rate_n_flags 0x7107) made 3168-29 LMAC assert (LMAC error 0x1049, data1=0x7107)
-   * on the first unicast data frame to a real AWDL peer. Cap HT at 40 MHz. */
-  uint32_t width = 0;
-  if (active_width >= 40) width = 1u << 11;
+  /* 5 GHz unicast data: 1x1 VHT MCS9 + SGI + LDPC + 80 MHz (433 Mbps PHY).
+   * Assumes the AWDL peer (iPhone) supports 802.11ac 1SS 80 MHz; the 3168 is
+   * 1x1, so NSS-1 = 0 and bit 26 (VHT) replaces bit 8 (HT): HT+80 MHz
+   * (0x7107) made 3168-29 LMAC assert (id 0x1049), VHT+80 is legal. */
+  if (active_width >= 80) {
+    return 0x09u | (0u << kRateVhtMcsNssPos) | IWM_RATE_MCS_VHT_MSK |
+           IWM_RATE_MCS_LDPC_MSK | kRateMcsChanWidth80 | IWM_RATE_MCS_SGI_MSK | ant;
+  }
+  /* Below 80 MHz: 1x1 HT MCS 7 + SGI, capped at 40 MHz (HT has no 80 MHz). */
+  const uint32_t width = (active_width >= 40) ? kRateMcsChanWidth40 : 0;
   return 0x07u | IWM_RATE_MCS_HT_MSK | width | IWM_RATE_MCS_SGI_MSK | ant;
 }
 
