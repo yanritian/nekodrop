@@ -204,16 +204,11 @@ uint32_t choose_iwm7000_rate(uint8_t ch, uint8_t active_width, uint8_t valid_ant
   }
   if (!is_data || !is_unicast) return 0x0Du | ant; /* AWDL PSF/MIF Action: 6 Mbps OFDM */
   (void)info;
-  /* 1x1 HT MCS 7, SGI, 20/40/80 MHz width per active channel */
+  /* 1x1 HT MCS 7 + SGI. HT (802.11n) has no 80 MHz width: HT with CHAN_WIDTH=80
+   * (rate_n_flags 0x7107) made 3168-29 LMAC assert (LMAC error 0x1049, data1=0x7107)
+   * on the first unicast data frame to a real AWDL peer. Cap HT at 40 MHz. */
   uint32_t width = 0;
-  if (active_width >= 80 && ch > 14) {
-    static constexpr uint8_t kStarts[] = {36, 52, 100, 116, 132, 149};
-    for (uint8_t s : kStarts) {
-      if (ch >= s && ch <= s + 12) { width = 2u << 11; break; }
-    }
-  } else if (active_width >= 40) {
-    width = 1u << 11;
-  }
+  if (active_width >= 40) width = 1u << 11;
   return 0x07u | IWM_RATE_MCS_HT_MSK | width | IWM_RATE_MCS_SGI_MSK | ant;
 }
 
